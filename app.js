@@ -1,128 +1,599 @@
-import {clamp, boundsOf, fitView, zoomAt, edgeGeometry} from './geometry.js';
+import {bendCurve, boundsOf, curveDragInfluence, edgeGeometry, zoomAt} from './geometry.js';
 
 const $ = id => document.getElementById(id);
-const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const arr = value => Array.isArray(value) ? value : [value];
-const storageKey = 'robot-arm-research-atlas:layout:embedded:v3';
-const colors = {vla:'#4c7e9f',wam:'#8a74a3',harness:'#327b73',question:'#ac6635'};
-const routes = {vla:['policy','action','execution','learning'],wam:['video','goal','supervision','world','wam','planning','execution','learning'],harness:['external','code','harness','reason_action','execution','learning']};
-const state = {tab:'questions',route:'all',query:'',view:{x:0,y:0,scale:1},positions:{},selected:null,history:[],pointers:new Map(),gesture:null,labels:true};
-let data, nodeMap, paperMap, evidenceMap, edgeMap, elements=new Map(), edgePaths=[], miniTransform, renderFrame, persistTimer, toastTimer, suppressClickUntil=0, observer;
-const routeOf = id => id.startsWith('V')?'question': ['execution','learning','root','reason_action','wam','planning'].includes(id)?'harness':Object.keys(routes).find(r=>routes[r].includes(id)) || 'harness';
-const safeURL = value => {try {const u=new URL(value); return ['https:','http:'].includes(u.protocol)?u.href:'#';}catch{return '#';}};
-const external = (url,label,cls='') => `<a class="${cls}" href="${esc(safeURL(url))}" target="_blank" rel="noopener noreferrer">${label}</a>`;
-function toast(text){$('toast').textContent=text;$('toast').classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('visible'),2700);}
-function originalPosition(n){return n.node_kind==='virtual'?{...n.position}:{x:n.x*.36,y:n.y*.40};}
-function nodeWidth(n){return n.node_kind==='virtual'?290:n.id==='root'?215:Math.min(350,n.w*.30);}
-function box(id){const n=nodeMap.get(id),p=state.positions[id];return {x:p.x,y:p.y,width:nodeWidth(n),height:elements.get(id)?.offsetHeight||150};}
-function allBounds(){return boundsOf(data.nodes.map(n=>box(n.id)));}
-function persist(){clearTimeout(persistTimer);persistTimer=setTimeout(()=>{try{localStorage.setItem(storageKey,JSON.stringify({positions:state.positions}));$('save-status').textContent='布局已保存在当前浏览器';}catch{$('save-status').textContent='浏览器未允许保存布局';toast('当前布局可使用，但无法保存到浏览器');}},250);}
-function restore(){try{const saved=JSON.parse(localStorage.getItem(storageKey)||'null'),legacy=!saved?JSON.parse(localStorage.getItem('robot-arm-research-atlas:layout:v1')||'null'):null;for(const n of data.nodes){const p=saved?.positions?.[n.id]||(n.node_kind!=='virtual'?legacy?.positions?.[n.id]:null);if(p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Math.abs(p.x)<1e6&&Math.abs(p.y)<1e6)state.positions[n.id]={x:p.x,y:p.y};}}catch{$('save-status').textContent='本次布局尚未保存';}}
-function renderNodes(){
- $('nodes').innerHTML=data.nodes.map(n=>{
- if(n.node_kind==='virtual')return renderVirtualNode(n);
- const papers=n.papers.slice(0,2).map(id=>paperMap.get(id)).filter(Boolean);
- return `<article class="graph-node ${n.node_kind==='root'?'node-root':''}" id="node-${esc(n.id)}" data-node="${esc(n.id)}" style="width:${nodeWidth(n)}px;--node-color:${colors[routeOf(n.id)]}" tabindex="0" aria-label="${esc(n.title)}，${n.evidence_ids.length}篇作者证据。可拖动，按回车查看详情。"><div class="node-k">${esc(n.k||'研究思路')}</div><h3>${esc(n.title)}</h3>${papers.length?`<div class="node-papers">${papers.map(p=>external(p.url,`${esc(p.short)} ↗`)).join('')}</div>`:''}<div class="node-footer">${n.evidence_ids.length?`<button class="node-evidence" data-node-evidence="${esc(n.id)}">${n.evidence_ids.length} 篇作者证据</button>`:`<span>${n.papers.length?n.papers.length+' 篇相关论文':'VLA · WAM · GPT'}</span>`}${parentBadges(n)}<span class="node-arrow">↗</span></div></article>`;
- }).join('');
- for(const n of data.nodes){const el=$('node-'+n.id);elements.set(n.id,el);placeNode(n.id);el.addEventListener('keydown',event=>{if(event.target===el&&['Enter',' '].includes(event.key)){event.preventDefault();openNode(n.id);}const delta={ArrowLeft:[-20,0],ArrowRight:[20,0],ArrowUp:[0,-20],ArrowDown:[0,20]}[event.key];if(event.target===el&&event.altKey&&delta){event.preventDefault();const previous={...state.positions[n.id]};state.history.push({id:n.id,position:previous});state.positions[n.id]={x:previous.x+delta[0],y:previous.y+delta[1]};placeNode(n.id);scheduleGeometry();persist();$('undo-move').disabled=false;}});}
- observer=new ResizeObserver(scheduleGeometry);for(const el of elements.values())observer.observe(el);
-}
-function placeNode(id){const p=state.positions[id];elements.get(id).style.transform=`translate(${p.x}px,${p.y}px)`;}
-function createEdges(){
- $('edges').innerHTML='<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#94aaa8"/></marker></defs>';
- edgePaths=[];
- for(const e of data.edges){const group=document.createElementNS('http://www.w3.org/2000/svg','g');group.classList.add('edge-group');if(e.virtual)group.classList.add('question-edge');group.dataset.edge=e.id;if(e.virtual)group.dataset.question=e.to_id;
- const pairs=arr(e.from_id).flatMap(from=>arr(e.to_id).map(to=>({from,to})));
- group.innerHTML=pairs.map(()=>`<path class="edge-path" stroke="${e.virtual?'#bd895f':e.relation.includes('反馈')?'#b18c65':e.relation==='跨路线增强'?'#a8b9b5':'#88a5af'}" data-feedback="${e.virtual||e.relation.includes('反馈')||e.relation==='跨路线增强'}" marker-end="url(#arrow)"/><path class="edge-hit"/>`).join('')+`<g class="edge-caption"><rect rx="4"/><text text-anchor="middle">${esc(e.virtual?e.to_id+' · '+e.label:e.relation)}</text></g>`;
- $('edges').append(group);edgePaths.push({e,group,pairs});}
- scheduleGeometry();
-}
-function scheduleGeometry(){if(!renderFrame)renderFrame=requestAnimationFrame(()=>{renderFrame=null;updateGeometry();});}
-function updateGeometry(){if(!data)return;for(const {e,group,pairs} of edgePaths){const paths=group.querySelectorAll('path');let label;
- pairs.forEach(({from,to},i)=>{const a=box(from),b=box(to),gap=Math.max(b.x-a.x-a.width,a.x-b.x-b.width),shortSource=e.virtual&&gap>=0&&gap<180&&Math.abs(a.y+a.height/2-b.y-b.height/2)<160;const g=edgeGeometry(a,b,{self:from===to,feedback:shortSource||e.id==='E18'||e.id==='E21'});paths[i*2].setAttribute('d',g.path);paths[i*2+1].setAttribute('d',g.path);if(!label)label=g;});
- const cap=group.querySelector('.edge-caption'),caption=e.virtual?e.to_id+' · '+e.label:e.relation,w=Math.max(60,caption.length*8+18);cap.setAttribute('transform',`translate(${label.x},${label.y})`);const rect=cap.querySelector('rect');rect.setAttribute('x',-w/2);rect.setAttribute('y',-13);rect.setAttribute('width',w);rect.setAttribute('height',21);cap.querySelector('text').setAttribute('y',2);
- }renderMini();}
-function setView(view){state.view=view;$('world').style.transform=`translate(${view.x}px,${view.y}px) scale(${view.scale})`;$('zoom-value').textContent=Math.round(view.scale*100)+'%';const old=$('world').classList.contains('overview');$('world').classList.toggle('overview',view.scale<.68);if(old!==(view.scale<.68))scheduleGeometry();renderMini();}
-function fit(){const v=$('viewport');setView(fitView(allBounds(),v.clientWidth,v.clientHeight,90));requestAnimationFrame(()=>setView(fitView(allBounds(),v.clientWidth,v.clientHeight,90)));}
-function focusNode(id){const b=box(id),v=$('viewport'),s=Math.min(.95,Math.max(.6,v.clientWidth/(b.width+130)));setView({scale:s,x:v.clientWidth/2-(b.x+b.width/2)*s,y:v.clientHeight/2-(b.y+b.height/2)*s});}
-function renderMini(){if(!data)return;const b=allBounds();const scale=Math.min(214/(b.width+100),124/(b.height+100)),x=115-(b.x+b.width/2)*scale,y=70-(b.y+b.height/2)*scale;miniTransform={x,y,scale};const v=state.view,vp=$('viewport');$('minimap').innerHTML=data.nodes.map(n=>{const a=box(n.id);return `<rect x="${a.x*scale+x}" y="${a.y*scale+y}" width="${a.width*scale}" height="${a.height*scale}" rx="1.5" fill="${colors[routeOf(n.id)]}" opacity=".4"/>`;}).join('')+`<rect x="${(-v.x/v.scale)*scale+x}" y="${(-v.y/v.scale)*scale+y}" width="${vp.clientWidth/v.scale*scale}" height="${vp.clientHeight/v.scale*scale}" fill="#327b7310" stroke="#559b88" stroke-width="1.2" rx="2"/>`;}
-function nodeMatches(n){const route=state.route==='all'||routes[state.route].includes(n.id)||(n.node_kind==='virtual'&&n.parents.some(id=>routes[state.route].includes(id)));const q=state.query;return route&&(!q||[n.title,n.k,...n.body,...n.papers.map(id=>paperMap.get(id)?.short||''),...n.evidence_ids.map(id=>evidenceMap.get(id)?.display_paper||'')].join(' ').toLowerCase().includes(q));}
-function matchesRoute(ids){return state.route==='all'||ids.some(id=>routes[state.route].includes(id));}
-function evidenceMatches(e){return matchesRoute(e.node_ids)&&(!state.query||[e.display_paper,e.title,e.quote,e.translation,...e.limitations,...e.future].join(' ').toLowerCase().includes(state.query));}
-function paperMatches(p){return matchesRoute(p.node_ids)&&(!state.query||[p.short,p.title,p.year,p.first_author,p.branch].join(' ').toLowerCase().includes(state.query));}
-function updateSelection(){
- const selectedEdge=state.selected?.type==='edge'?edgeMap.get(state.selected.id):null;
- const q=selectedEdge?.virtual?nodeMap.get(selectedEdge.to_id):state.selected?.type==='node'?nodeMap.get(state.selected.id):null;
- const selectedQuestion=q?.node_kind==='virtual'?q:null;
- const family=selectedQuestion?new Set([selectedQuestion.id,...selectedQuestion.parents]):null;
- $('world').classList.toggle('source-focus',!!family);
- for(const [id,el]of elements){el.classList.toggle('selected',selectedQuestion?id===selectedQuestion.id:state.selected?.type==='node'&&state.selected.id===id);el.classList.toggle('source-parent',!!family&&family.has(id)&&id!==selectedQuestion.id);el.classList.toggle('dim',family?!family.has(id):!nodeMatches(nodeMap.get(id)));}
- for(const {e,group}of edgePaths){const ids=[...arr(e.from_id),...arr(e.to_id)];const related=selectedQuestion?e.virtual&&e.to_id===selectedQuestion.id:false;const highlighted=selectedEdge?selectedEdge.id===e.id:selectedQuestion?related:state.selected?.type==='node'&&ids.includes(state.selected.id);group.classList.toggle('highlight',!!highlighted);group.classList.toggle('dim',family?!related:!ids.some(id=>nodeMatches(nodeMap.get(id))));}
-}
-function renderResults(){let rows=[];if(state.tab==='questions'){rows=data.questions.filter(nodeMatches).map(q=>`<button class="result-item question-result" data-open-node="${q.id}"><span class="result-meta">${q.id} · 虚拟问题节点 · ${q.sources.length} 篇共同依据</span><span class="result-title">${esc(q.title)}</span><span class="result-description">${esc(q.statement)}</span><span class="result-sources">${q.sources.map(x=>esc(evidenceMap.get(x.evidence_id).display_paper)).join(' · ')}</span></button>`);}if(state.tab==='map'){rows=data.nodes.filter(n=>n.id!=='root'&&nodeMatches(n)).map(n=>`<button class="result-item ${state.selected?.id===n.id?'selected':''}" data-open-node="${n.id}"><span class="result-meta"><i style="background:${colors[routeOf(n.id)]}"></i>${esc(n.k||'研究思路')}</span><span class="result-title">${esc(n.title)}</span><span class="result-description">${n.node_kind==='virtual'?n.sources.length+' 篇共同依据':n.papers.length+' 篇论文 · '+n.evidence_ids.length+' 篇作者证据'}</span></button>`);}
- if(state.tab==='papers'){rows=data.papers.filter(paperMatches).map(p=>`<div class="result-item has-link"><button class="result-select" data-open-paper="${p.number}"><span class="result-meta">[${String(p.number).padStart(2,'0')}] · ${p.year}</span><span class="result-title">${esc(p.short)}</span><span class="result-description">${esc(p.title)}</span></button>${external(p.url,'↗','result-external')}</div>`);}
- if(state.tab==='evidence'){rows=data.evidence.filter(evidenceMatches).map(e=>`<button class="result-item" data-open-evidence="${e.id}"><span class="result-meta"><i style="background:#b18c65"></i>${e.id} · ${esc(e.group)}</span><span class="result-title">${esc(e.display_paper)}</span><span class="result-description">${esc(e.translation)}</span></button>`);}
- $('results').innerHTML=rows.join('')||'<div class="empty-state">没有找到匹配结果。<br>试试论文简称，或切换到“全部”。</div>';$('list-count').textContent=rows.length+' 项';$('list-title').textContent={questions:'共同不足 · 每项至少 3 篇作者依据',map:'研究脉络',papers:'参考文献 · 可直接打开原文',evidence:'已核对的作者陈述'}[state.tab];$('results').setAttribute('aria-labelledby','tab-'+state.tab);updateSelection();}
-const paperCard=p=>`<div class="paper-card"><button class="paper-select" data-open-paper="${p.number}">[${String(p.number).padStart(2,'0')}] ${esc(p.short)}<span>${p.year} · ${esc(p.first_author)}</span></button>${external(p.url,'↗')}</div>`;
-const evidenceCard=e=>`<button class="evidence-card" data-open-evidence="${e.id}"><small>${e.id} · ${esc(e.kind_categories.join(' / '))}</small><strong>${esc(e.display_paper)}</strong><span>${esc(e.translation)}</span></button>`;
-const bulletList=items=>`<ul>${items.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`;
-function showInspector(type,id,label,content){state.selected={type,id};$('inspector').hidden=false;$('inspector-label').textContent=label;$('inspector-content').innerHTML=content;$('inspector-content').scrollTop=0;$('sidebar').classList.remove('open');$('menu-toggle').setAttribute('aria-expanded','false');history.replaceState(null,'',`#${type}=${encodeURIComponent(id)}`);renderResults();scheduleGeometry();}
-function openNode(id,focus=false,showEvidence=false){const n=nodeMap.get(id);if(!n)return;if(n.node_kind==='virtual'){openQuestion(n,focus);return;}showInspector('node',id,'研究节点',`<div class="detail-kicker">${esc(n.k||'研究思路')}</div><h2 class="detail-title">${esc(n.title)}</h2><div class="detail-description">${n.body.map(esc).join('<br>')}</div><span class="tiny-label">原图思路梳理</span>${nodeLimitations(n)}<section class="detail-section"><h3>关联论文 <span>${n.papers.length} 篇</span></h3>${n.papers.map(id=>paperCard(paperMap.get(id))).join('')||'<p>从三条并行思路展开。</p>'}</section><section class="detail-section" id="node-author-section"><h3>作者明确陈述的局限与方向 <span>${n.evidence_ids.length} 篇</span></h3>${n.evidence_ids.map(id=>evidenceCard(evidenceMap.get(id))).join('')||'<div class="empty-evidence">本节点尚未收录作者证据；这不表示相关研究没有局限。</div>'}</section><section class="detail-section"><h3>与其他节点的关系</h3>${n.edge_ids.map(id=>{const e=edgeMap.get(id);return `<button class="relation-card" data-open-edge="${id}"><small>${id} · ${esc(e.relation)}</small>${esc(e.reason)}</button>`;}).join('')}</section><p class="scope-note">${esc(data.meta.historical_logic_note)}</p>`);if(focus)requestAnimationFrame(()=>focusNode(id));if(showEvidence)$('node-author-section').scrollIntoView({block:'start'});}
-const arxivId=url=>(String(url).match(/(?:abs|html|pdf)\/(\d{4}\.\d{4,5})/)||[])[1];
-function evidenceForPaper(p){return data.evidence.filter(e=>{const a=arxivId(p.url),b=arxivId(e.url);return a&&b?a===b:e.display_paper.toLowerCase()===p.short.toLowerCase();});}
-function openPaper(number){const p=paperMap.get(Number(number));if(!p)return;const ev=evidenceForPaper(p);showInspector('paper',p.number,'参考文献',`<div class="detail-kicker">[${String(p.number).padStart(2,'0')}] · ${p.year} · ${esc(p.branch)}</div><h2 class="detail-title">${esc(p.short)}</h2><p class="detail-title-en">${esc(p.title)}</p><div class="metadata">${esc(p.first_author)} · ${p.year}</div>${external(p.url,'打开论文原文 <span>↗</span>','open-paper')}<section class="detail-section"><h3>作者证据</h3>${ev.length?ev.map(evidenceCard).join(''):'<div class="empty-evidence">已收录这篇参考文献，但本次未单独提取其作者自述局限。请直接查看论文原文。</div>'}</section><section class="detail-section"><h3>所在研究节点</h3><div class="node-links">${p.node_ids.map(id=>`<button data-open-node="${id}">${esc(nodeMap.get(id).title)}</button>`).join('')}</div></section>`);}
-function openEvidence(id){const e=evidenceMap.get(id);if(!e)return;showInspector('evidence',id,'作者证据 · 原文可核对',`<div class="detail-kicker">${e.id} · ${esc(e.group)}</div><h2 class="detail-title">${esc(e.display_paper)}</h2><p class="detail-title-en">${esc(e.title)}</p><div class="metadata"><div>所查版本：${esc(e.version)}</div><div>原文位置：${esc(e.section)}</div><div>证据类型：${esc(e.kind_categories.join(' / '))}</div></div><blockquote class="evidence-quote">“${esc(e.quote)}”</blockquote><p class="evidence-translation">${esc(e.translation)}</p>${external(e.url,'打开论文对应原文 <span>↗</span>','open-paper')}<section class="detail-section"><h3>作者指出的局限 / 实验边界</h3>${e.limitations.length?bulletList(e.limitations):'<p>该条目未摘录作者明确的局限陈述。</p>'}</section><section class="detail-section"><h3>作者明确提出的未来方向</h3>${e.future.length?bulletList(e.future):'<div class="empty-evidence">所查章节未明确提出未来方向；这里不补充推测。</div>'}</section><p class="scope-note">${esc(e.evidence_note)}</p><section class="detail-section"><h3>图中对应位置</h3><div class="node-links">${e.node_ids.map(id=>`<button data-open-node="${id}">${esc(nodeMap.get(id).title)}</button>`).join('')}</div></section><p class="scope-note">${esc(data.meta.author_evidence_note)}</p>`);}
-function openEdge(id){const e=edgeMap.get(id);if(!e)return;if(e.virtual){openSourceEdge(e);return;}const names=ids=>arr(ids).map(id=>nodeMap.get(id).title).join(' ＋ ');showInspector('edge',id,'图谱关系 · 梳理说明',`<div class="detail-kicker">${e.id} · ${esc(e.relation)}</div><h2 class="detail-title">${esc(names(e.from_id))}<span style="display:block;color:#8aa69f;font-size:20px;margin:10px 0">↓</span>${esc(names(e.to_id))}</h2><div class="detail-description">${esc(e.reason)}</div><span class="tiny-label">原图思路梳理 · 非作者原话</span><section class="detail-section"><h3>相关论文</h3>${e.refs.map(id=>paperCard(paperMap.get(id))).join('')}</section><p class="scope-note">${esc(data.meta.historical_logic_note)}</p>`);}
-function closeInspector(){state.selected=null;$('inspector').hidden=true;history.replaceState(null,'',location.pathname+location.search);renderResults();scheduleGeometry();}
-function zoom(factor,px,py){const v=$('viewport');setView(zoomAt(state.view,factor,px??v.clientWidth/2,py??v.clientHeight/2));}
-function localPoint(event){const r=$('viewport').getBoundingClientRect();return{x:event.clientX-r.left,y:event.clientY-r.top};}
-function beginPinch(){const [a,b]=[...state.pointers.values()],mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};state.gesture={type:'pinch',distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)),view:{...state.view},mid};}
-function endNodeGesture(){const g=state.gesture;if(g?.type==='node'){elements.get(g.id).classList.remove('dragging');if(g.moved){state.history.push({id:g.id,position:g.origin});$('undo-move').disabled=false;persist();}}}
-function bindGestures(){const vp=$('viewport');vp.addEventListener('pointerdown',event=>{if(event.button!==0||event.target.closest('a,button'))return;const p=localPoint(event);state.pointers.set(event.pointerId,p);vp.setPointerCapture(event.pointerId);
- if(state.pointers.size===2){endNodeGesture();beginPinch();return;}
- if(state.pointers.size>2)return;const node=event.target.closest('[data-node]');state.gesture=node?{type:'node',id:node.dataset.node,start:p,origin:{...state.positions[node.dataset.node]},moved:false}:{type:'pan',edge:event.target.closest('[data-edge]')?.dataset.edge,start:p,view:{...state.view},moved:false};if(!node)vp.classList.add('panning');});
- vp.addEventListener('pointermove',event=>{if(!state.pointers.has(event.pointerId))return;event.preventDefault();const p=localPoint(event);state.pointers.set(event.pointerId,p);const g=state.gesture;if(!g)return;
- if(g.type==='pinch'){const [a,b]=[...state.pointers.values()];if(!b)return;const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2},s=clamp(g.view.scale*Math.hypot(a.x-b.x,a.y-b.y)/g.distance,.16,2.5);setView({scale:s,x:mid.x-(g.mid.x-g.view.x)/g.view.scale*s,y:mid.y-(g.mid.y-g.view.y)/g.view.scale*s});suppressClickUntil=performance.now()+350;return;}
- const dx=p.x-g.start.x,dy=p.y-g.start.y;if(Math.hypot(dx,dy)>4)g.moved=true;if(!g.moved)return;suppressClickUntil=performance.now()+350;
- if(g.type==='pan')setView({...g.view,x:g.view.x+dx,y:g.view.y+dy});else{elements.get(g.id).classList.add('dragging');state.positions[g.id]={x:g.origin.x+dx/state.view.scale,y:g.origin.y+dy/state.view.scale};placeNode(g.id);scheduleGeometry();}});
- const end=event=>{if(!state.pointers.has(event.pointerId))return;const g=state.gesture;endNodeGesture();state.pointers.delete(event.pointerId);if(g?.moved||g?.type==='pinch')suppressClickUntil=performance.now()+350;else if(event.type==='pointerup'&&g?.type==='node'){openNode(g.id);suppressClickUntil=performance.now()+350;}else if(event.type==='pointerup'&&g?.edge){openEdge(g.edge);suppressClickUntil=performance.now()+350;}
- if(state.pointers.size===1){const p=[...state.pointers.values()][0];state.gesture={type:'pan',start:p,view:{...state.view},moved:false};}else state.gesture=null;vp.classList.remove('panning');};vp.addEventListener('pointerup',end);vp.addEventListener('pointercancel',end);
- vp.addEventListener('wheel',event=>{event.preventDefault();const p=localPoint(event);zoom(Math.exp(-event.deltaY*.0015),p.x,p.y);},{passive:false});
- vp.addEventListener('click',event=>{if(performance.now()<suppressClickUntil){event.preventDefault();return;}const edge=event.target.closest('[data-edge]');if(edge)openEdge(edge.dataset.edge);});
- vp.addEventListener('keydown',event=>{if(event.target!==vp)return;const step=65,v=state.view;const moves={ArrowLeft:[step,0],ArrowRight:[-step,0],ArrowUp:[0,step],ArrowDown:[0,-step]};if(moves[event.key]){event.preventDefault();setView({...v,x:v.x+moves[event.key][0],y:v.y+moves[event.key][1]});}else if(['+','=','-','0'].includes(event.key)){event.preventDefault();event.key==='0'?fit():zoom(event.key==='-'?.8:1.25);}});
-}
-function bindUI(){
- document.addEventListener('click',event=>{const el=event.target.closest('[data-open-node],[data-open-paper],[data-open-evidence],[data-open-edge],[data-node-evidence]');if(!el)return;if(el.dataset.openNode)openNode(el.dataset.openNode,true);if(el.dataset.openPaper)openPaper(el.dataset.openPaper);if(el.dataset.openEvidence)openEvidence(el.dataset.openEvidence);if(el.dataset.openEdge)openEdge(el.dataset.openEdge);if(el.dataset.nodeEvidence)openNode(el.dataset.nodeEvidence,false,true);});
- for(const button of document.querySelectorAll('[data-tab]'))button.onclick=()=>{state.tab=button.dataset.tab;for(const tab of document.querySelectorAll('[data-tab]'))tab.setAttribute('aria-selected',String(tab===button));renderResults();};
- for(const button of document.querySelectorAll('[data-route]'))button.onclick=()=>{state.route=button.dataset.route;for(const filter of document.querySelectorAll('[data-route]'))filter.classList.toggle('active',filter===button);renderResults();};
- $('search').oninput=event=>{state.query=event.target.value.trim().toLowerCase();renderResults();};
- for(const id of ['fit-view','fit-top'])$(id).onclick=()=>{closeInspector();fit();};$('home-link').onclick=event=>{event.preventDefault();closeInspector();fit();};
- $('zoom-in').onclick=()=>zoom(1.25);$('zoom-out').onclick=()=>zoom(.8);$('zoom-value').onclick=()=>zoom(1/state.view.scale);
- $('labels-toggle').onclick=()=>{state.labels=!state.labels;$('world').classList.toggle('hide-labels',!state.labels);$('labels-toggle').setAttribute('aria-pressed',String(state.labels));};
- $('reset-layout').onclick=()=>{const before=structuredClone(state.positions);state.history.push({all:before});for(const n of data.nodes){state.positions[n.id]=originalPosition(n);placeNode(n.id);}updateGeometry();fit();persist();$('undo-move').disabled=false;toast('已恢复原始布局，可撤销');};
- $('undo-move').onclick=()=>{const h=state.history.pop();if(!h)return;if(h.all){state.positions=h.all;for(const n of data.nodes)placeNode(n.id);}else{state.positions[h.id]=h.position;placeNode(h.id);}$('undo-move').disabled=!state.history.length;updateGeometry();persist();toast('已撤销布局调整');};
- $('inspector-close').onclick=closeInspector;$('questions-view').onclick=()=>{closeInspector();fit();setTab('questions');};$('question-help').onclick=showAudit;
- document.addEventListener('click',event=>{const c=event.target.closest('[data-context]');if(c)fitContext(c.dataset.context);const a=event.target.closest('[data-focus-evidence]');if(a)openEvidence(a.dataset.focusEvidence);});
- $('menu-toggle').onclick=()=>{const open=$('sidebar').classList.toggle('open');$('menu-toggle').setAttribute('aria-expanded',String(open));};
- $('help-toggle').onclick=()=>$('help-dialog').showModal();for(const id of ['help-close','help-done'])$(id).onclick=()=>$('help-dialog').close();
- $('minimap').onclick=event=>{const r=$('minimap').getBoundingClientRect(),p={x:(event.clientX-r.left)/r.width*230,y:(event.clientY-r.top)/r.height*150},m=miniTransform,v=$('viewport'),s=state.view.scale;setView({scale:s,x:v.clientWidth/2-(p.x-m.x)/m.scale*s,y:v.clientHeight/2-(p.y-m.y)/m.scale*s});};
- document.addEventListener('keydown',event=>{if(event.key==='Escape'){if($('help-dialog').open)return;closeInspector();$('sidebar').classList.remove('open');}if(event.key==='/'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){event.preventDefault();$('sidebar').classList.add('open');$('search').focus();}});
- new ResizeObserver(()=>renderMini()).observe($('viewport'));window.addEventListener('hashchange',readHash);
-}
-function readHash(){const hash=new URLSearchParams(location.hash.slice(1));if(hash.has('node'))openNode(hash.get('node'),true);else if(hash.has('paper'))openPaper(hash.get('paper'));else if(hash.has('evidence'))openEvidence(hash.get('evidence'));else if(hash.has('edge'))openEdge(hash.get('edge'));}
+const viewport = $('viewport');
+const world = $('world');
+const portrait = matchMedia('(max-width: 720px)');
+const svgNS = 'http://www.w3.org/2000/svg';
+const cards = new Map();
+const curves = new Map();
+const studyDialog = $('study-dialog');
+const links = [];
+const memoryMethods = ['method-frames', 'method-ttt'];
+const base = new Map();
+const history = [];
+const pointers = new Map();
+let offsets = new Map();
+let view = {x: 0, y: 0, scale: 1};
+let drag = null;
+let suppressStudyClick = false;
+let fitted = true;
+let currentMode = '';
+let layoutFrame = 0;
 
-const parentShort={code:'程序与约束',action:'连续动作策略',wam:'WAM',reason_action:'推理与动作分工',planning:'候选评价',execution:'执行与反馈'};
-function parentBadges(n){const qs=data.questions.filter(q=>q.parents.includes(n.id));return qs.length?`<div class="parent-badges">${qs.map(q=>`<button data-open-node="${q.id}" title="本节点的论文报告：${esc(q.title)}">↗ ${q.id}</button>`).join('')}</div>`:'';}
-function renderVirtualNode(q){return `<article class="graph-node virtual-node embedded-question" id="node-${q.id}" data-node="${q.id}" style="width:${nodeWidth(q)}px;--node-color:${colors.question}" tabindex="0" aria-label="${esc(q.title)}，来源：${esc(q.parents.map(id=>parentShort[id]).join('、'))}。可拖动，按回车查看。"><div class="virtual-kicker">${q.id} · 多篇作者共同指出</div><h3 title="${esc(q.title)}">${esc(q.short_title)}</h3><div class="question-parents"><span>来自</span>${q.parents.map(id=>`<button data-open-node="${id}" title="${esc(nodeMap.get(id)?.title||id)}">${esc(parentShort[id]||id)}</button>`).join('')}</div><div class="node-footer"><button class="node-evidence" data-open-node="${q.id}">${q.sources.length} 篇共同依据 · 查看来源</button><span class="node-arrow">↗</span></div></article>`;}
-function openSourceEdge(e){const q=nodeMap.get(e.to_id),ids=new Set(e.evidence_ids);showInspector('edge',e.id,'来源连线 · 作者报告的不足',`<div class="detail-kicker">${esc(e.label)}</div><h2 class="detail-title">${esc(nodeMap.get(e.from_id).title)} → ${q.id}</h2><p class="detail-description">${esc(e.reason)}<br>对应共同不足：${esc(q.title)}</p><button class="context-button" data-context="${q.id}">同时查看这个问题和父节点 ↗</button>${q.sources.filter(src=>ids.has(src.evidence_id)).map(src=>{const a=evidenceMap.get(src.evidence_id);return `<article class="common-evidence"><strong>${esc(a.display_paper)}</strong><p>${esc(src.excerpt)}</p><small>${esc(a.section)}</small><footer><button data-open-evidence="${a.id}">核对完整作者证据</button>${external(a.url,'原文 ↗')}</footer></article>`;}).join('')}<button class="context-button" data-open-node="${q.id}">查看 ${q.id} 的全部共同依据</button>`);requestAnimationFrame(()=>fitContext(q.id));}
+function applyView(next) {
+  view = next;
+  world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+  $('zoom-value').textContent = Math.round(view.scale * 100) + '%';
+}
 
-function setTab(name){state.tab=name;for(const t of document.querySelectorAll('[data-tab]'))t.setAttribute('aria-selected',String(t.dataset.tab===name));renderResults();}
-function fitQuestions(){fit();}
-function fitContext(id){const q=nodeMap.get(id),vp=$('viewport');if(!q?.parents)return;const fitFamily=()=>{const b=boundsOf([id,...q.parents].map(box));setView(fitView(b,vp.clientWidth,vp.clientHeight,65));};fitFamily();requestAnimationFrame(fitFamily);}
+function fit() {
+  if (!base.size) return;
+  const boxes = Array.from(cards.keys(), box);
+  for (const {path} of links) boxes.push(path.getBBox());
+  const bounds = boundsOf(boxes);
+  const padding = portrait.matches ? 10 : 22;
+  const width = viewport.clientWidth, height = viewport.clientHeight;
+  const scale = Math.min(1, (width - 2 * padding) / bounds.width, (height - 2 * padding) / bounds.height);
+  if (scale <= 0) return;
+  applyView({
+    x: width / 2 - (bounds.x + bounds.width / 2) * scale,
+    y: height / 2 - (bounds.y + bounds.height / 2) * scale,
+    scale
+  });
+  fitted = true;
+}
 
-function nodeLimitations(n){const questions=data.questions.filter(q=>q.parents.includes(n.id));return `<section class="detail-section node-shortcomings"><h3>作者明确指出的缺点</h3>${n.evidence_ids.filter(id=>evidenceMap.get(id).limitations.length).slice(0,3).map(id=>{const e=evidenceMap.get(id),text=e.limitations[0];return `<button class="limitation-row" data-open-evidence="${id}"><b>${esc(e.display_paper)} · ${id}</b><span>${esc(text)}</span></button>`;}).join('')||'<p>本节点没有已收录的作者局限证据。</p>'}${questions.length?`<h3>引出的共同问题</h3><div class="node-links">${questions.map(q=>`<button data-open-node="${q.id}">${q.id} · ${esc(q.title)}</button>`).join('')}</div>`:''}</section>`;}
-function openQuestion(q,focus=false){showInspector('node',q.id,'虚拟节点 · 多论文共同不足',`<div class="detail-kicker">${q.id} · ${q.sources.length} 篇独立论文</div><h2 class="detail-title">${esc(q.title)}</h2><p class="detail-description">${esc(q.statement)}</p><div class="question-scope">${esc(q.scope)}</div><button class="context-button" data-context="${q.id}">在原图查看父节点与连线 ↗</button><section class="detail-section"><h3>这个虚拟节点如何产生</h3><p>${esc(q.origin)}</p><div class="node-links">${q.parents.map(id=>`<button data-open-node="${id}">${esc(nodeMap.get(id).title)}</button>`).join('')}</div></section><section class="detail-section"><h3>多篇论文分别承认了什么</h3>${q.sources.map(src=>{const e=evidenceMap.get(src.evidence_id);return `<article class="common-evidence"><div><strong>${esc(e.display_paper)}</strong><span>${src.evidence_id}</span></div><p>${esc(src.excerpt)}</p><small>${esc(e.version)}<br>${esc(e.section)}</small><footer><button data-open-evidence="${e.id}">查看原文短引与完整局限</button>${external(e.url,'论文 ↗')}</footer></article>`;}).join('')}</section><section class="detail-section"><h3>共同点与结论边界</h3><p>${esc(q.commonality)}</p><p>${esc(q.non_claim)}</p></section><section class="detail-section"><h3>旧问题如何处理</h3><p>${esc(q.legacy_note)}</p></section><p class="scope-note">虚拟节点是对多篇论文作者陈述的归组，不是一篇已发表的新方法，也不等于证明截至今天无人解决。下列论文版本限定了这里的证据范围。</p>`);requestAnimationFrame(()=>fitContext(q.id));}
-function showAudit(){showInspector('audit','common','虚拟节点的证据标准',`<div class="detail-kicker">从单篇局限到多论文共性</div><h2 class="detail-title">不把旧假设直接当成共同缺点</h2><div class="detail-description">每个可见的虚拟节点，至少由 3 篇不同论文作者的明确陈述支持。不同缺点不因属于同一路线就被合并。</div>${data.question_audit.map(a=>`<section class="detail-section"><h3>${esc(a.old_title)}</h3><p>${esc(a.decision)}</p></section>`).join('')}<p class="scope-note">共同点由文献归纳，原因机制与“是否至今未解决”需要额外证据，不能由出现次数直接推出。</p>`);}
+function zoom(factor, x = viewport.clientWidth / 2, y = viewport.clientHeight / 2) {
+  fitted = false;
+  applyView(zoomAt(view, factor, x, y));
+}
 
-async function start(){try{const response=await fetch('./data.json');if(!response.ok)throw Error('data fetch '+response.status);data=await response.json();const qr=await fetch('./questions.json');if(!qr.ok)throw Error('questions fetch '+qr.status);const qdata=await qr.json();data.questions=qdata.questions;data.question_audit=qdata.audit;for(const q of data.questions){q.node_kind='virtual';q.k=q.id+' · 共同不足';q.body=[q.statement];q.papers=[];q.evidence_ids=q.sources.map(x=>x.evidence_id);q.edge_ids=q.parent_links.map(l=>'B'+q.id+'-'+l.parent_id);data.nodes.push(q);for(const link of q.parent_links){const id='B'+q.id+'-'+link.parent_id;data.edges.push({id,from_id:link.parent_id,to_id:q.id,refs:[],relation:'作者报告的不足',reason:link.reason,label:link.label,evidence_ids:link.evidence_ids,virtual:true});data.nodes.find(n=>n.id===link.parent_id)?.edge_ids.push(id);}}nodeMap=new Map(data.nodes.map(n=>[n.id,n]));paperMap=new Map(data.papers.map(p=>[p.number,p]));evidenceMap=new Map(data.evidence.map(e=>[e.id,e]));edgeMap=new Map(data.edges.map(e=>[e.id,e]));for(const n of data.nodes)state.positions[n.id]=originalPosition(n);restore();renderNodes();createEdges();bindUI();bindGestures();renderResults();$('loading').hidden=true;requestAnimationFrame(()=>{fit();readHash();});}catch(error){console.error(error);$('loading').innerHTML='<div>图谱加载失败。请刷新页面重试。</div>';}}
-start();
+function offset(id) {
+  return offsets.get(id) || {x: 0, y: 0};
+}
+
+function box(id) {
+  const card = cards.get(id), origin = base.get(id), delta = offset(id);
+  return {x: origin.x + delta.x, y: origin.y + delta.y, width: card.offsetWidth, height: card.offsetHeight};
+}
+
+function placeCard(id) {
+  const {x, y} = box(id);
+  cards.get(id).style.transform = `translate(${x}px, ${y}px)`;
+}
+
+// A separate attachment point makes incoming and outgoing curves individually selectable.
+function portFraction(edges, id, endpoint) {
+  const index = edges.findIndex(edge => edge[endpoint] === id);
+  return edges.length > 1 ? 0.23 + 0.54 * index / (edges.length - 1) : 0.5;
+}
+
+function updateLinks() {
+  const edges = links.map(link => link.edge);
+  const memoryBranches = edges.filter(edge => edge.from_id === 'memory-stability-plasticity');
+  const topics = memoryBranches.filter(edge => !memoryMethods.includes(edge.to_id));
+  const methods = memoryBranches.filter(edge => memoryMethods.includes(edge.to_id));
+  for (const {edge, path, hit, label} of links) {
+    const a = box(edge.from_id), b = box(edge.to_id);
+    const methodEdge = methods.includes(edge);
+    const siblings = methodEdge ? methods : topics.includes(edge) ? topics : edges.filter(e => e.from_id === edge.from_id);
+    const sourcePort = portFraction(siblings, edge.to_id, 'to_id');
+    const targetPort = portFraction(edges.filter(e => e.to_id === edge.to_id), edge.from_id, 'from_id');
+    let geometry = edgeGeometry(a, b, {self: edge.from_id === edge.to_id});
+    if (!portrait.matches && methodEdge && b.y >= a.y + a.height) {
+      const sx = a.x + sourcePort * a.width, sy = a.y + a.height;
+      const tx = b.x + b.width / 2, ty = b.y, middle = (sy + ty) / 2;
+      geometry = {path: `M ${sx} ${sy} C ${sx} ${middle} ${tx} ${middle} ${tx} ${ty}`, x: (sx + tx) / 2, y: middle};
+    } else if (!portrait.matches && a.x + a.width < b.x) {
+      const sx = a.x + a.width, tx = b.x, middle = (sx + tx) / 2;
+      const sy = a.y + sourcePort * a.height, ty = b.y + targetPort * b.height;
+      geometry = {path: `M ${sx} ${sy} C ${middle} ${sy} ${middle} ${ty} ${tx} ${ty}`, x: middle, y: (sy + ty) / 2};
+    }
+    if (portrait.matches && b.y >= a.y + a.height) {
+      if (edge.from_id === 'generalization') {
+        // The five curves travel through different points in the gap between study cards.
+        const center = a.x + a.width / 2;
+        const sx = center + 30 * (sourcePort - 0.5), sy = a.y + a.height;
+        const tx = Math.max(b.x, Math.min(center, b.x + b.width));
+        const ty = tx === center ? b.y : b.y + b.height / 2;
+        const midY = (sy + ty) / 2, controlY = tx === center ? midY : ty;
+        geometry.path = `M ${sx} ${sy} C ${sx} ${midY} ${sx} ${controlY} ${tx} ${ty}`;
+      } else if (methodEdge) {
+        // The two method curves leave the bottom and enter the cards through the center aisle.
+        const sx = a.x + a.width / 2 + 30 * (0.5 - sourcePort), sy = a.y + a.height;
+        const tx = b.x, ty = b.y + b.height / 2;
+        geometry.path = `M ${sx} ${sy} C ${sx} ${(sy + ty) / 2} ${sx} ${ty} ${tx} ${ty}`;
+      } else if (topics.includes(edge)) {
+        // The longest curve leaves the top port so the four left arcs nest.
+        const sy = a.y + a.height * (1 - sourcePort), ty = b.y + b.height / 2;
+        const outside = Math.min(a.x, b.x) - (18 + (ty - sy) * 0.085);
+        geometry.path = `M ${a.x} ${sy} C ${outside} ${sy} ${outside} ${ty} ${b.x} ${ty}`;
+      } else if (edge.to_id === 'memory-stability-plasticity') {
+        const sx = a.x + a.width / 2, sy = a.y + a.height;
+        const tx = b.x + b.width / 4, ty = b.y, middle = (sy + ty) / 2;
+        geometry.path = `M ${sx} ${sy} C ${sx} ${middle} ${tx} ${middle} ${tx} ${ty}`;
+      } else if (topics.length && edge.from_id === 'policy' && edge.to_id === 'generalization') {
+        const sy = a.y + a.height / 2, ty = b.y + b.height / 2;
+        const outside = Math.max(a.x + a.width, b.x + b.width) + 42;
+        geometry.path = `M ${a.x + a.width} ${sy} C ${outside} ${sy} ${outside} ${ty} ${b.x + b.width} ${ty}`;
+      } else if (edge.from_id === 'root' && edge.to_id === 'policy') {
+        const left = box('external'), right = box('video');
+        const sx = a.x + a.width * 0.83, sy = a.y + a.height;
+        const tx = b.x + b.width / 2, ty = b.y;
+        const gapX = (left.x + left.width + right.x) / 2;
+        const gapY = Math.min(left.y, right.y), midY = (sy + gapY) / 2;
+        geometry.path = `M ${sx} ${sy} C ${sx} ${midY} ${gapX} ${midY} ${gapX} ${gapY} C ${gapX} ${gapY + (ty - gapY) / 2} ${tx} ${ty - 4} ${tx} ${ty}`;
+      }
+    }
+    const bend = offsets.get(hit.dataset.curve);
+    const d = bend ? bendCurve(geometry.path, bend) : geometry.path;
+    path.setAttribute('d', d);
+    hit.setAttribute('d', d);
+    if (label) {
+      if (bend) {
+        const middle = path.getPointAtLength(path.getTotalLength() / 2);
+        geometry.x = middle.x;
+        geometry.y = middle.y;
+      }
+      const attribute = edge.to_id === 'instruction-complexity';
+      label.style.display = portrait.matches && !attribute ? 'none' : '';
+      const dx = attribute ? (portrait.matches ? 0 : 28) : edge.to_id === 'policy' ? 0 : -5;
+      label.setAttribute('x', geometry.x + dx);
+      label.setAttribute('y', geometry.y - 8);
+    }
+  }
+}
+
+function storageKey() { return 'robot-arm-atlas:offline:scope-v1:' + currentMode; }
+
+function readOffsets() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(storageKey()) || '{}');
+    return new Map(Object.entries(stored).filter(([id, p]) =>
+      (cards.has(id) || curves.has(id)) && Number.isFinite(p?.x) && Number.isFinite(p?.y)));
+  } catch { return new Map(); }
+}
+
+function persist() {
+  try {
+    if (offsets.size) localStorage.setItem(storageKey(), JSON.stringify(Object.fromEntries(offsets)));
+    else localStorage.removeItem(storageKey());
+  } catch { /* Private or read-only file contexts can still use the current layout. */ }
+  $('undo-move').disabled = history.length === 0;
+}
+
+function move(id, delta) {
+  if (delta.x === 0 && delta.y === 0) offsets.delete(id);
+  else offsets.set(id, delta);
+  if (cards.has(id)) placeCard(id);
+  updateLinks();
+}
+
+function finishMove() {
+  if (drag) {
+    const {id, before} = drag;
+    drag.element.classList.remove('dragging');
+    const after = offset(id);
+    if (after.x !== before.x || after.y !== before.y) {
+      history.push({id, before});
+      persist();
+    }
+  }
+  drag = null;
+}
+
+function resetLayout() {
+  finishMove();
+  if (offsets.size) history.push({layout: new Map(offsets)});
+  offsets.clear();
+  persist();
+  for (const id of cards.keys()) placeCard(id);
+  updateLinks();
+  fit();
+}
+
+function undoMove() {
+  finishMove();
+  const last = history.pop();
+  if (!last) return;
+  if (last.layout) {
+    offsets = last.layout;
+    for (const id of cards.keys()) placeCard(id);
+    updateLinks();
+    if (fitted) fit();
+  } else {
+    move(last.id, last.before);
+  }
+  persist();
+}
+
+function hasInstructionBranch() {
+  return ['instruction-complexity', 'instruction-simple', 'instruction-complex'].every(id => cards.has(id));
+}
+
+function collectLevels() {
+  // Rank by actual edges. A child may occur before its parent in the input.
+  const levels = new Map([...cards.keys()].map(id => [id, 0]));
+  for (let pass = 0; pass < cards.size - 1; pass++) {
+    let changed = false;
+    for (const {edge} of links) {
+      const level = levels.get(edge.from_id) + 1;
+      if (level > levels.get(edge.to_id)) {
+        levels.set(edge.to_id, level);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  const groups = new Map();
+  for (const id of cards.keys()) {
+    // The task attribute is placed beside the goal, independently of the research columns.
+    if (id.startsWith('instruction-') && hasInstructionBranch()) continue;
+    const depth = levels.get(id);
+    if (!groups.has(depth)) groups.set(depth, []);
+    groups.get(depth).push(id);
+  }
+  return [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([, ids]) => ids);
+}
+
+function desktopLayout(levels) {
+  const gapY = 14, gapX = 62;
+  const height = ids => ids.reduce((sum, id) => sum + cards.get(id).offsetHeight, 0) + (ids.length - 1) * gapY;
+  const columns = levels.map(ids => ids.filter(id => !memoryMethods.includes(id))).filter(ids => ids.length);
+  const totalHeight = Math.max(...columns.map(height));
+  let startX = 0;
+  for (const ids of columns) {
+    const maxWidth = Math.max(...ids.map(id => cards.get(id).offsetWidth));
+    let y = (totalHeight - height(ids)) / 2;
+    if (ids.every(id => id.startsWith('mem-'))) {
+      const parentId = 'memory-stability-plasticity';
+      const parentCenter = base.get(parentId).y + cards.get(parentId).offsetHeight / 2;
+      y = Math.max(0, Math.min(totalHeight - height(ids), parentCenter - height(ids) / 2));
+    }
+    for (const id of ids) {
+      const card = cards.get(id);
+      base.set(id, {x: startX + (maxWidth - card.offsetWidth) / 2, y});
+      y += card.offsetHeight + gapY;
+    }
+    startX += maxWidth + gapX;
+  }
+  const methods = memoryMethods.filter(id => cards.has(id));
+  if (methods.length) {
+    const parent = box('memory-stability-plasticity');
+    const gap = 28, y = totalHeight + 42;
+    const groupWidth = methods.reduce((w, id) => w + cards.get(id).offsetWidth, 0) + gap * (methods.length - 1);
+    let x = base.get('memory-stability-plasticity').x + (parent.width - groupWidth) / 2;
+    for (const id of methods) {
+      base.set(id, {x, y});
+      x += cards.get(id).offsetWidth + gap;
+    }
+  }
+  if (!hasInstructionBranch()) return;
+  const root = base.get('root'), branch = base.get('policy');
+  const simple = cards.get('instruction-simple'), complex = cards.get('instruction-complex');
+  const bottom = base.get('external').y - 24;
+  const top = bottom - complex.offsetHeight - gapY - simple.offsetHeight;
+  base.set('instruction-simple', {x: branch.x, y: top});
+  base.set('instruction-complex', {x: branch.x, y: bottom - complex.offsetHeight});
+  const attribute = cards.get('instruction-complexity');
+  base.set('instruction-complexity', {
+    x: root.x + (cards.get('root').offsetWidth - attribute.offsetWidth) / 2,
+    y: (top + bottom - attribute.offsetHeight) / 2
+  });
+}
+
+function mobileLayout(levels, width) {
+  let y = 0;
+  const memoryChildren = links.filter(({edge}) => edge.from_id === 'memory').map(({edge}) => edge.to_id);
+  const memoryBranches = links.filter(({edge}) => edge.from_id === 'memory-stability-plasticity').map(({edge}) => edge.to_id);
+  const memoryTopics = memoryBranches.filter(id => !memoryMethods.includes(id));
+  const methods = memoryBranches.filter(id => memoryMethods.includes(id));
+  const compact = viewport.clientHeight < 520;
+  const branchGap = compact ? 14 : 23;
+  const siblingGap = compact ? 6 : 10;
+  function placeRow(ids, alignLeft = false, alignBottom = false) {
+    let height = 0;
+    ids.forEach((id, i) => {
+      const card = cards.get(id);
+      const x = ids.length === 1 && !alignLeft ? (width - card.offsetWidth) / 2 : i === 0 ? 0 : width - card.offsetWidth;
+      base.set(id, {x, y});
+      height = Math.max(height, card.offsetHeight);
+    });
+    if (alignBottom) {
+      for (const id of ids) base.get(id).y += height - cards.get(id).offsetHeight;
+    }
+    y += height + siblingGap;
+  }
+  function placeMemoryColumns() {
+    const itemsHeight = ids => ids.reduce((sum, id) => sum + cards.get(id).offsetHeight, 0) + Math.max(0, ids.length - 1) * siblingGap;
+    const height = Math.max(itemsHeight(memoryTopics), itemsHeight(methods));
+    for (const column of [memoryTopics, methods]) {
+      let top = y + (height - itemsHeight(column)) / 2;
+      for (const id of column) {
+        const card = cards.get(id);
+        base.set(id, {x: column === memoryTopics ? 0 : width - card.offsetWidth, y: top});
+        top += card.offsetHeight + siblingGap;
+      }
+    }
+    y += height + siblingGap;
+  }
+  for (const level of levels) {
+    const ids = level.filter(id => !memoryChildren.includes(id) && !memoryTopics.includes(id) && !methods.includes(id));
+    if (!ids.length) continue;
+    if (ids.includes('root') && hasInstructionBranch()) {
+      placeRow(['instruction-simple', 'instruction-complex'], false, true);
+      y += branchGap;
+      placeRow(['root', 'instruction-complexity']);
+    } else if (ids.includes('external') && ids.includes('video')) {
+      placeRow(['external', 'video']);
+      for (const id of ids.filter(id => id !== 'external' && id !== 'video')) placeRow([id]);
+    } else if (ids.includes('memory') && ids.includes('closed-loop-error')) {
+      placeRow(['memory', 'closed-loop-error']);
+      for (const child of memoryChildren) {
+        placeRow([child], true);
+        if (child === 'memory-stability-plasticity') {
+          placeMemoryColumns();
+        }
+      }
+      for (const id of ids.filter(id => id !== 'memory' && id !== 'closed-loop-error')) placeRow([id]);
+    } else {
+      for (let i = 0; i < ids.length; i += 2) placeRow(ids.slice(i, i + 2));
+    }
+    y += branchGap - siblingGap;
+  }
+}
+
+function layout() {
+  layoutFrame = 0;
+  const mode = portrait.matches ? 'portrait' : 'wide';
+  if (currentMode !== mode) {
+    finishMove();
+    currentMode = mode;
+    offsets = readOffsets();
+    history.length = 0;
+    $('undo-move').disabled = true;
+    fitted = true;
+  }
+  // Give paired cards room to wrap before fitting the whole tree to a phone.
+  const width = Math.min(620, Math.max(455, viewport.clientWidth * 1.4));
+  for (const [id, card] of cards) {
+    const secondary = id === 'external' || id === 'video';
+    const detail = id.startsWith('gen-') || id === 'memory-stability-plasticity';
+    const rootOrAttribute = id === 'root' || id === 'instruction-complexity';
+    const example = id === 'instruction-simple' || id === 'instruction-complex';
+    const memoryTopic = id.startsWith('mem-');
+    const desktopWidth = rootOrAttribute ? 192 : secondary ? 204 : id === 'policy' || example || memoryTopic ? 244 : detail ? 332 : 298;
+    const paired = secondary || id.startsWith('gen-') || example || memoryTopic || memoryMethods.includes(id) || id === 'memory' || id === 'closed-loop-error';
+    const pairGap = memoryTopic || memoryMethods.includes(id) ? 82 : 30;
+    const mobileWidth = rootOrAttribute && hasInstructionBranch() ? (width - 74) / 2 : paired ? (width - pairGap) / 2 : width;
+    card.style.width = (portrait.matches ? mobileWidth : desktopWidth) + 'px';
+  }
+  const levels = collectLevels();
+  if (portrait.matches) mobileLayout(levels, width);
+  else desktopLayout(levels);
+  for (const id of cards.keys()) placeCard(id);
+  updateLinks();
+  if (fitted) fit();
+}
+
+function requestLayout() {
+  if (!layoutFrame) layoutFrame = requestAnimationFrame(layout);
+}
+
+function textElement(tag, className, text) {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.textContent = text;
+  return el;
+}
+
+function showStudy(node) {
+  if (studyDialog.open) return;
+  const study = node.study;
+  $('study-title').textContent = node.title;
+  $('study-name').textContent = study.name;
+  $('study-question').textContent = node.body.join(' ');
+  for (const field of ['method', 'result', 'boundary']) {
+    $('study-' + field).textContent = study[field];
+  }
+  const paper = $('study-paper'), repo = $('study-repo');
+  paper.textContent = study.paperLabel;
+  paper.href = study.paperUrl;
+  repo.textContent = 'GitHub 仓库 · ' + study.stars.toLocaleString('zh-CN') + ' ★';
+  repo.href = study.repoUrl;
+  $('study-stars-date').textContent = 'GitHub 星数记录于 ' + study.starsAsOf;
+  studyDialog.showModal();
+  studyDialog.scrollTop = 0;
+}
+
+function renderNode(node) {
+  const card = document.createElement('article');
+  card.className = 'graph-node';
+  card.classList.toggle('overview-node', !node.body.length && !node.study);
+  card.id = 'node-' + node.id;
+  card.dataset.node = node.id;
+  if (!node.study) card.tabIndex = 0;
+  if (node.k) card.append(textElement('p', 'node-k', node.k));
+  const title = textElement('h2', 'node-title', node.title);
+  title.id = 'title-' + node.id;
+  card.setAttribute('aria-labelledby', title.id);
+  card.append(title);
+  if (node.questionTitle) card.append(textElement('h3', 'question-title', node.questionTitle));
+  for (const paragraph of node.body) card.append(textElement('p', 'node-body', paragraph));
+  if (node.study) {
+    card.classList.add('study-node');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'study-trigger';
+    button.setAttribute('aria-label', node.title + '，查看 ' + node.study.name + ' 的实验');
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-controls', 'study-dialog');
+    button.append(textElement('span', 'study-citation', node.study.name + ' · ' + node.study.stars.toLocaleString('zh-CN') + ' ★'));
+    button.append(textElement('span', 'study-open', '查看实验 ›'));
+    button.addEventListener('click', event => {
+      if (event.detail === 0 || !suppressStudyClick) showStudy(node);
+    });
+    card.append(button);
+  }
+  world.append(card);
+  cards.set(node.id, card);
+}
+
+async function loadGraph() {
+  const embedded = $('atlas-data');
+  if (embedded) return JSON.parse(embedded.textContent);
+  const response = await fetch('./data.json');
+  if (!response.ok) throw new Error('图谱数据读取失败');
+  return (await response.json()).focus_graph;
+}
+
+async function init() {
+  const graph = await loadGraph();
+  for (const node of graph.nodes) renderNode(node);
+  for (const edge of graph.edges) {
+    const source = cards.get(edge.from_id), target = cards.get(edge.to_id);
+    const path = document.createElementNS(svgNS, 'path');
+    const curveId = 'curve:' + edge.id;
+    path.dataset.curve = curveId;
+    path.dataset.edge = edge.id;
+    path.dataset.from = edge.from_id;
+    path.dataset.to = edge.to_id;
+    path.setAttribute('marker-end', 'url(#arrow)');
+    const title = document.createElementNS(svgNS, 'title');
+    title.textContent = [source.querySelector('h2').textContent, edge.relation, target.querySelector('h2').textContent].join(' ');
+    path.setAttribute('aria-label', title.textContent);
+    path.append(title);
+    $('links').append(path);
+    const hit = document.createElementNS(svgNS, 'path');
+    hit.classList.add('edge-hit');
+    hit.dataset.edge = edge.id;
+    hit.dataset.curve = curveId;
+    hit.setAttribute('tabindex', '0');
+    hit.setAttribute('aria-label', title.textContent + '，可拖动调整弧度');
+    hit.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown');
+    $('edge-hits').append(hit);
+    curves.set(curveId, hit);
+    let label;
+    if (edge.relation && edge.from_id === 'root') {
+      label = document.createElementNS(svgNS, 'text');
+      label.setAttribute('text-anchor', 'middle');
+      label.textContent = edge.relation;
+      $('links').append(label);
+    }
+    links.push({edge, path, hit, label});
+    if (edge.from_id === 'policy') target.classList.add('question-node');
+  }
+  layout();
+  $('status').hidden = true;
+  const observer = new ResizeObserver(requestLayout);
+  observer.observe(viewport);
+  for (const card of cards.values()) observer.observe(card);
+}
+
+$('fit-view').addEventListener('click', fit);
+$('home-link').addEventListener('click', fit);
+$('undo-move').addEventListener('click', undoMove);
+$('reset-layout').addEventListener('click', resetLayout);
+$('zoom-in').addEventListener('click', () => zoom(1.2));
+$('zoom-out').addEventListener('click', () => zoom(1 / 1.2));
+$('close-study').addEventListener('click', () => studyDialog.close());
+studyDialog.addEventListener('click', event => {
+  if (event.target === studyDialog) studyDialog.close();
+});
+
+function point(event) {
+  const bounds = viewport.getBoundingClientRect();
+  return {x: event.clientX - bounds.left, y: event.clientY - bounds.top};
+}
+
+viewport.addEventListener('wheel', event => {
+  event.preventDefault();
+  const cursor = point(event);
+  const factor = Math.exp(-Math.max(-200, Math.min(200, event.deltaY)) * 0.002);
+  zoom(factor, cursor.x, cursor.y);
+}, {passive: false});
+
+viewport.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || pointers.size >= 2) return;
+  const start = point(event);
+  const card = event.target.closest('[data-node]');
+  const curveId = event.target.closest('[data-curve]')?.dataset.curve;
+  const studyButton = card?.querySelector('.study-trigger');
+  // Keep a study tap on its button until the browser dispatches its native click.
+  (studyButton || viewport).setPointerCapture(event.pointerId);
+  suppressStudyClick = pointers.size > 0;
+  pointers.set(event.pointerId, start);
+  if (pointers.size === 1 && (card || curveId)) {
+    const id = card ? card.dataset.node : curveId;
+    const element = card || curves.get(curveId);
+    const influence = card ? 1 : curveDragInfluence(element.getAttribute('d'), {
+      x: (start.x - view.x) / view.scale, y: (start.y - view.y) / view.scale
+    });
+    drag = {id, element, influence, before: offset(id), start, moved: false};
+    (studyButton || element).focus({preventScroll: true});
+  } else {
+    finishMove();
+    viewport.classList.add('panning');
+  }
+});
+
+viewport.addEventListener('pointermove', event => {
+  const previous = pointers.get(event.pointerId);
+  if (!previous) return;
+  const next = point(event);
+  pointers.delete(event.pointerId);
+  const other = pointers.values().next().value;
+  pointers.set(event.pointerId, next);
+  if (drag) {
+    const dx = next.x - drag.start.x, dy = next.y - drag.start.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+    drag.moved = true;
+    suppressStudyClick = true;
+    fitted = false;
+    drag.element.classList.add('dragging');
+    const scale = view.scale * drag.influence;
+    move(drag.id, {x: drag.before.x + dx / scale, y: drag.before.y + dy / scale});
+  } else if (other) {
+    const previousDistance = Math.hypot(previous.x - other.x, previous.y - other.y);
+    if (previousDistance < 1) return;
+    const distance = Math.hypot(next.x - other.x, next.y - other.y);
+    const scaled = zoomAt(view, distance / previousDistance, (other.x + previous.x) / 2, (other.y + previous.y) / 2);
+    fitted = false;
+    applyView({...scaled, x: scaled.x + (next.x - previous.x) / 2, y: scaled.y + (next.y - previous.y) / 2});
+  } else {
+    fitted = false;
+    applyView({...view, x: view.x + next.x - previous.x, y: view.y + next.y - previous.y});
+  }
+});
+
+function endPointer(event) {
+  if (!pointers.delete(event.pointerId)) return;
+  finishMove();
+  viewport.classList.toggle('panning', pointers.size > 0);
+}
+viewport.addEventListener('pointerup', endPointer);
+viewport.addEventListener('pointercancel', endPointer);
+viewport.addEventListener('lostpointercapture', endPointer);
+
+viewport.addEventListener('keydown', event => {
+  if (event.ctrlKey || event.metaKey) return;
+  const step = {ArrowLeft: [-25, 0], ArrowRight: [25, 0], ArrowUp: [0, -25], ArrowDown: [0, 25]}[event.key];
+  const id = event.target.closest('[data-node]')?.dataset.node || event.target.closest('[data-curve]')?.dataset.curve;
+  if (step && event.altKey && id) {
+    const before = offset(id);
+    history.push({id, before});
+    move(id, {x: before.x + step[0], y: before.y + step[1]});
+    fitted = false;
+    persist();
+  } else if (step && !event.altKey) {
+    fitted = false;
+    applyView({...view, x: view.x - step[0], y: view.y - step[1]});
+  } else if (event.key === '+' || event.key === '=') zoom(1.2);
+  else if (event.key === '-') zoom(1 / 1.2);
+  else if (event.key === 'Home' || event.key === '0') fit();
+  else return;
+  event.preventDefault();
+});
+
+init().catch(() => { $('status').textContent = '无法读取图谱数据，请检查离线文件。'; });

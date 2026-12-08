@@ -56,6 +56,64 @@ const point = (x, y) => `${x},${y}`;
 const cubic = (x1, y1, x2, y2, x, y) =>
   ` C ${point(x1, y1)} ${point(x2, y2)} ${point(x, y)}`;
 
+// All graph routes are an absolute move followed by one or more cubic segments.
+function cubicPoints(path) {
+  const values = path.match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) || [];
+  const points = [];
+  for (let i = 0; i < values.length; i += 2) {
+    points.push({x: Number(values[i]), y: Number(values[i + 1])});
+  }
+  return points;
+}
+
+export function bendCurve(path, delta) {
+  if (delta.x === 0 && delta.y === 0) return path;
+  const points = cubicPoints(path);
+  for (let i = 1; i < points.length - 1; i++) {
+    points[i].x += delta.x;
+    points[i].y += delta.y;
+  }
+  let result = `M ${point(points[0].x, points[0].y)}`;
+  for (let i = 1; i < points.length; i += 3) {
+    const [first, second, end] = points.slice(i, i + 3);
+    result += cubic(first.x, first.y, second.x, second.y, end.x, end.y);
+  }
+  return result;
+}
+
+export function curveDragInfluence(path, pointer) {
+  const points = cubicPoints(path);
+  const samples = 48;
+  let nearestDistance = Infinity;
+  let influence = 1;
+  for (let i = 0; i < points.length - 1; i += 3) {
+    const [a, b, c, d] = points.slice(i, i + 4);
+    let previous = a;
+    for (let step = 1; step <= samples; step++) {
+      const t = step / samples, u = 1 - t;
+      const w0 = u ** 3, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t ** 3;
+      const x = w0 * a.x + w1 * b.x + w2 * c.x + w3 * d.x;
+      const y = w0 * a.y + w1 * b.y + w2 * c.y + w3 * d.y;
+      const dx = x - previous.x, dy = y - previous.y;
+      const lengthSquared = dx * dx + dy * dy;
+      const progress = lengthSquared ? clamp(((pointer.x - previous.x) * dx
+        + (pointer.y - previous.y) * dy) / lengthSquared, 0, 1) : 0;
+      const distance = (previous.x + progress * dx - pointer.x) ** 2
+        + (previous.y + progress * dy - pointer.y) ** 2;
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        const at = (step - 1 + progress) / samples;
+        // Every control point moves equally except the two outer anchors.
+        const fixedStart = i === 0 ? (1 - at) ** 3 : 0;
+        const fixedEnd = i + 3 === points.length - 1 ? at ** 3 : 0;
+        influence = 1 - fixedStart - fixedEnd;
+      }
+      previous = {x, y};
+    }
+  }
+  return Math.max(0.15, influence);
+}
+
 // A rounded detour stays outside both boxes when they are separated along
 // the chosen axis. No route can avoid both interiors if one contains the other.
 function feedbackPath(a, b, horizontal) {

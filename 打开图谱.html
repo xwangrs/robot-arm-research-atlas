@@ -1,0 +1,1035 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f4f7f7">
+  <title>机械臂研究图谱 · 离线工作副本</title>
+  <style>
+:root {
+  color-scheme: light;
+  font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: #243e44;
+  background: #f4f7f7;
+  --accent: #2d7065;
+}
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow:hidden; }
+button { color: inherit; font: inherit; cursor: pointer; }
+button:focus-visible, #viewport:focus-visible, .graph-node:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.app-header {
+  min-height: 76px;
+  padding: 12px clamp(18px, 4vw, 60px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid #d7e2e1;
+  background: #fff;
+}
+.brand { display: flex; align-items: center; gap: 12px; padding: 2px; border: 0; background: none; text-align: left; }
+.brand svg { color: var(--accent); fill: currentColor; flex: none; }
+.app-header h1 { margin: 0; }
+.brand strong { font-size: 20px; font-weight: 650; line-height: 1.3; }
+.edition { font-size: 13px; color: #586f71; white-space: nowrap; }
+.workspace { flex: 1; min-height: 0; position: relative; }
+#viewport {
+  position: absolute;
+  inset: 0 0 calc(64px + env(safe-area-inset-bottom, 0px));
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  background-image: radial-gradient(#a2b6b850 .85px, transparent .85px);
+  background-size: 22px 22px;
+}
+#viewport.panning { cursor: grabbing; user-select: none; }
+#world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow:visible;
+  transform-origin: 0 0;
+}
+.graph-node {
+  position:absolute;
+  top:0;
+  left:0;
+  margin:0;
+  touch-action:none;
+  user-select:none;
+  cursor:grab;
+  padding:16px 19px;
+  border: 1px solid #b7ceca;
+  border-top: 3px solid #4a8785;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 5px 18px #1c393c08;
+}
+.graph-node.dragging {cursor:grabbing; z-index:2; box-shadow:0 7px 18px #234b4e30;}
+.graph-node:focus-visible {z-index:1;}
+#node-root {background:#2d505a; color:white; border-color:#274955; border-top-color:#4aa49b;}
+#node-root .node-k {color:#c2e1de;}
+#node-root .node-body {color:#e7f3f1;}
+#node-policy,#node-external {border-top-color:#397ba2;}
+#node-video {border-top-color:#8262a4;}
+#node-external,#node-video {padding:12px 15px;}
+#node-generalization {border-top-color:var(--accent); background:#f5fbf8;}
+#node-memory, #node-memory-stability-plasticity {border-top-color:#597a91;}
+#node-memory-stability-plasticity {background:#f5f8fb;}
+#node-memory-stability-plasticity .node-k {color:#45667c;}
+.graph-node[id^="node-mem-"] {padding:10px 14px; border-color:#bbcbd4; border-top:1px solid #bbcbd4; border-left:3px solid #597a91;}
+.graph-node[id^="node-mem-"] h2 {font-size:19px; line-height:1.35;}
+.graph-node[id^="node-mem-"] .node-body {margin-top:3px; font-size:15px; line-height:1.45;}
+.graph-node[id^="node-method-"] {border-top-color:#597a91; background:#f5f8fb;}
+.graph-node .question-title {margin:7px 0 0; font-size:16px; line-height:1.45; color:#36596f;}
+.question-title + .node-body {margin-top:3px; font-size:15px;}
+.graph-node[id^="node-instruction-"] {padding:10px 14px; border-color:#d6ccba; border-top-color:#a38b60; background:#fcfbf6;}
+#node-instruction-complexity {border-top-color:#917348; background:#f5f1e7;}
+.graph-node[id^="node-instruction-"] h2 {font-size:18px; line-height:1.35;}
+.graph-node[id^="node-instruction-"] .node-body {margin-top:4px; font-size:15px; line-height:1.4;}
+.node-k { margin: 0 0 6px; color: #376b65; font-size: 12px; font-weight: 600; }
+.graph-node h2 { margin: 0; font-size: 23px; font-weight: 650; line-height: 1.4; text-wrap:balance; }
+#node-external h2,#node-video h2 {font-size:19px;}
+.node-body { margin: 7px 0 0; font-size: 16px; line-height: 1.55; color: #415c61; }
+.graph-node.study-node {padding:11px 15px; border-top:1px solid #b7ceca; border-left:3px solid #5c8e79;}
+.study-node .node-title {font-size:22px; font-weight:700; line-height:1.3;}
+.study-node .node-body {margin-top:3px; font-size:15px; line-height:1.45;}
+.study-trigger {display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; margin-top:7px; padding:0; background:none; border:0; text-align:left; font-size:12px; line-height:1.5;}
+.study-trigger::after {content:""; position:absolute; inset:0; cursor:grab;}
+.dragging .study-trigger::after {cursor:grabbing;}
+.study-trigger:focus-visible {outline-offset:3px;}
+.study-citation {font-weight:600; color:#365e52;}
+.study-open {color:#46675b; white-space:nowrap;}
+.study-node:hover {border-left-color:#316f55; background:#fbfdfb;}
+#study-dialog {width:min(540px, calc(100vw - 24px)); max-height:calc(100dvh - 36px); padding:0; border:1px solid #b7ceca; border-radius:12px; color:inherit; overscroll-behavior:contain; box-shadow:0 16px 60px #1f393a33;}
+#study-dialog::backdrop {background:#1b343959;}
+.study-sheet {padding:clamp(18px, 4vw, 30px);}
+.study-heading {display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:7px;}
+.study-ident {display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 12px;}
+#study-title {margin:0; font-size:clamp(22px, 3vw, 26px); line-height:1.35;}
+#study-name {margin:0; font-size:14px; font-weight:650; color:var(--accent);}
+#close-study {padding:5px 10px; border:1px solid #bfd2ca; border-radius:5px; background:white; font-size:14px;}
+#study-question {margin:0 0 18px; font-size:16px; color:#415c61; line-height:1.5;}
+.study-findings {margin:0;}
+.study-findings dt {font-size:14px; font-weight:700; color:var(--accent);}
+.study-findings dd {margin:3px 0 14px; line-height:1.65;}
+.study-sources {display:flex; flex-wrap:wrap; gap:7px 18px; padding-top:13px; border-top:1px solid #d7e2e1;}
+.study-sources a {color:#285e64; text-underline-offset:3px; font-size:14px;}
+.study-sources small {width:100%; color:#586f71; font-size:12px;}
+#connections {position:absolute; left:0; top:0; width:1px; height:1px; overflow:visible; pointer-events:none;}
+#links path {fill:none; stroke:#52847d; stroke-width:1.7; stroke-linejoin:round; marker-end:url(#arrow);}
+#links path, .edge-hit {pointer-events:stroke; cursor:grab;}
+.edge-hit {fill:none; stroke:transparent; stroke-width:12px; vector-effect:non-scaling-stroke; touch-action:none;}
+.edge-hit:hover, .edge-hit:focus-visible, .edge-hit.dragging {stroke:#52847d40; outline:none;}
+.edge-hit.dragging {cursor:grabbing;}
+#links path[data-edge="root-instruction-complexity"] {stroke-dasharray:5 4;}
+#links text {fill:#436d66; font-size:12px; paint-order:stroke; stroke:#f4f7f7; stroke-width:5px; stroke-linejoin:round;}
+.controls {
+  position: absolute;
+  inset: auto 0 0;
+  min-height: calc(64px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 18px calc(8px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: #fff;
+  border-top: 1px solid #d7e2e1;
+}
+.controls button { min-width: 42px; height: 42px; border: 0; border-radius: 6px; background: none; font-size: 22px; }
+.controls button:hover { background: #eaf3ef; }
+.controls output { width: 53px; text-align: center; color: #546a70; font-size: 14px; font-variant-numeric: tabular-nums; }
+.controls #fit-view, .controls #undo-move, .controls #reset-layout {padding:0 10px; font-size:14px;}
+.controls #fit-view {margin-left:6px; border-left:1px solid #d7e2e1; border-radius:0;}
+.controls button:disabled {opacity:.42; cursor:default; background:none;}
+.gesture-hint {color:#586f71; font-size:13px; padding-right:18px;}
+.status { position: absolute; inset: 42% 12px auto; text-align: center; font-size: 15px; }
+@media (max-width: 720px) {
+  .app-header { min-height: 62px; }
+  .brand { gap: 7px; }
+  .brand svg { width: 30px; height: 30px; }
+  .brand strong { font-size: 17px; }
+  .edition { font-size: 12px; }
+  .graph-node {padding:9px 13px;}
+  #node-external,#node-video {padding:8px 10px;}
+  .node-k {margin:0 0 2px; font-size:11px;}
+  .graph-node h2 {font-size:19px;}
+  .graph-node.study-node {padding:8px 10px;}
+  .graph-node[id^="node-mem-"] {padding:8px 10px;}
+  .study-node .node-title {font-size:20px;}
+  .study-node .node-body {font-size:14px;}
+  .study-trigger {flex-wrap:wrap; gap:2px 6px; margin-top:4px;}
+  #node-external h2,#node-video h2 {font-size:16px;}
+  .node-body {margin-top:3px; font-size:15px; line-height:1.45;}
+  .gesture-hint {display:none;}
+  .controls {padding-inline:4px; gap:0;}
+  .controls output {width:40px; font-size:12px;}
+  .controls button {min-width:34px;}
+  .controls #fit-view,.controls #undo-move,.controls #reset-layout {padding:0 6px; font-size:13px;}
+}
+@media (max-width:720px) and (max-height:650px) {
+  .app-header {min-height:48px; padding-block:6px;}
+  #viewport {bottom:calc(48px + env(safe-area-inset-bottom, 0px));}
+  .controls {min-height:calc(48px + env(safe-area-inset-bottom, 0px)); padding-block:2px calc(2px + env(safe-area-inset-bottom, 0px));}
+  .graph-node {padding:6px 10px;}
+  .question-node .node-k,.question-node h2 {display:inline; margin-right:5px;}
+  #node-external,#node-video {padding:5px 8px;}
+  .node-k {margin:0; font-size:11px;}
+  .graph-node h2 {font-size:18px;}
+  .node-body {grid-column:1 / -1; margin-top:3px; line-height:1.45;}
+}
+
+</style>
+</head>
+<body>
+  <header class="app-header">
+    <h1><button class="brand" id="home-link" aria-label="机械臂研究图谱，回到全图">
+      <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true"><path d="M8 27V18L20 8l8 10-10 10" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="27" r="4"/><circle cx="20" cy="8" r="4"/><circle cx="28" cy="18" r="4"/><circle cx="18" cy="28" r="3"/></svg>
+      <strong>机械臂研究图谱</strong>
+    </button></h1>
+    <span class="edition">离线工作副本</span>
+  </header>
+  <main class="workspace" aria-label="机械臂研究图谱">
+    <div id="viewport" tabindex="0" aria-label="研究关系图。拖动节点调整位置，拖动连线调整弧度，拖动空白处平移，滚轮或双指缩放。">
+      <div id="world">
+        <svg id="connections" role="group" aria-label="节点之间的研究关系">
+          <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1L9 5L1 9" fill="none" stroke="#52847d" stroke-width="1.5"/></marker></defs>
+          <g id="edge-hits"></g>
+          <g id="links"></g>
+        </svg>
+      </div>
+      <p class="status" id="status" role="status">正在加载图谱…</p>
+    </div>
+    <div class="controls" aria-label="视图控制">
+      <span class="gesture-hint">拖动节点或连线，拖动空白处平移</span>
+      <button id="zoom-out" aria-label="缩小" title="缩小">−</button>
+      <output id="zoom-value" aria-label="当前缩放比例">100%</output>
+      <button id="zoom-in" aria-label="放大" title="放大">+</button>
+      <button id="fit-view">回到全图</button>
+      <button id="undo-move" title="撤销上次节点或连线调整" disabled>撤销调整</button>
+      <button id="reset-layout" title="恢复初始节点位置和连线弧度">重置布局</button>
+    </div>
+  </main>
+  <dialog id="study-dialog" aria-labelledby="study-title" aria-describedby="study-question">
+    <div class="study-sheet">
+      <header class="study-heading">
+        <div class="study-ident"><h2 id="study-title"></h2><span id="study-name"></span></div>
+        <button type="button" id="close-study" autofocus>关闭</button>
+      </header>
+      <p id="study-question"></p>
+      <dl class="study-findings">
+        <dt>研究思路</dt><dd id="study-method"></dd>
+        <dt>实验结果</dt><dd id="study-result"></dd>
+        <dt>证据边界</dt><dd id="study-boundary"></dd>
+      </dl>
+      <footer class="study-sources">
+        <a id="study-paper" target="_blank" rel="noopener noreferrer"></a>
+        <a id="study-repo" target="_blank" rel="noopener noreferrer"></a>
+        <small id="study-stars-date"></small>
+      </footer>
+    </div>
+  </dialog>
+  <script id="atlas-data" type="application/json">{"nodes":[{"id":"root","k":"机械臂 VLA 的终极目标","title":"机械臂的 ChatGPT 时刻","body":["人用日常语言交代目标和要求，机械臂在陌生环境中也能自主选择动作，可靠地完成任务。"]},{"id":"instruction-complexity","title":"指令复杂度","body":[]},{"id":"instruction-simple","title":"简单指令","body":["把玩偶放进篮子。"]},{"id":"instruction-complex","title":"复杂指令","body":["如果杯子是空的，就把玩偶放进杯子，否则放进篮子。"]},{"id":"external","k":"","title":"用语言模型选技能、写程序","body":[]},{"id":"policy","k":"起点 B","title":"从机器人示范中学习动作","body":["一次成功示范记录了机械臂在特定场景中怎样完成任务。"]},{"id":"video","k":"","title":"从视频中学习场景变化","body":[]},{"id":"generalization","k":"核心科学问题","title":"泛化性","body":["机器人怎样从有限的示范中学到可复用的操作规律，在未见过的情形下仍能完成人指定的任务？"]},{"id":"memory","k":"历史信息的利用","title":"记忆","body":["当眼前的观测不足以决定下一步动作时，机器人需要记住哪些与指令有关的线索，并在何时用上它们？"]},{"id":"closed-loop-error","k":"执行偏差与恢复","title":"闭环误差","body":["机械臂做偏后，怎样利用新的观测调整下一步动作，让偏差逐步缩小？"]},{"id":"gen-home","title":"换环境","body":["同一个任务换到陌生环境，机器人怎样复用学过的动作？"],"study":{"name":"π0.5","stars":14866,"starsAsOf":"2026-12-07","repoUrl":"https://github.com/Physical-Intelligence/openpi","paperUrl":"https://arxiv.org/html/2504.16054v1#S5","paperLabel":"论文图 7–8","method":"研究者先让机器人到训练没见过的 3 所真实住宅做家务。另一组对照固定训练步数和实际见到的样本数，只改变训练地点的数量。","result":"机器人能在新住宅收餐具、整理衣物。训练地点从 3 处增至 104 处时，四项家务在新搭建环境中的平均完成进度总体提高。","boundary":"实验考察熟悉家务在新地点能完成多少步骤。在这些任务上，同样数量的示范覆盖更多环境，有助于迁移。"}},{"id":"gen-object","title":"换物体","body":["看起来完全不同的东西，怎样复用同一种抓取技能？"],"study":{"name":"DexGraspVLA","stars":583,"starsAsOf":"2026-12-07","repoUrl":"https://github.com/Psi-Robot/DexGraspVLA","paperUrl":"https://arxiv.org/html/2502.20900#S5","paperLabel":"论文 §5.2–5.5","method":"模型先定位并持续跟踪指令指定的物体，再让动作策略根据目标区域和视觉特征控制灵巧手。","result":"在真机上，360 个未见物体的单次抓取成功率为 91.1%。成功要求把物体举起 10 厘米并保持 20 秒。","boundary":"同一只手对其抓取范围内的新物体已经能较可靠地复用抓取技能。重量、摩擦分别怎样影响动作，还需要独立改变这些物理量来检验。"}},{"id":"gen-view","title":"换视角","body":["相机里的左右变了，机械臂怎样还能朝正确方向伸手？"],"study":{"name":"4D-VLA","stars":59,"starsAsOf":"2026-12-07","repoUrl":"https://github.com/LogosRoboticsGroup/4D-VLA","paperUrl":"https://arxiv.org/html/2506.22242#S4.SS6","paperLabel":"论文 §4.6、表 4","method":"模型利用深度和坐标信息，把不同画面里的目标对应到操作空间。真机训练用四个固定视角，测试从额外的新角度看机械臂把黄块放进盘子。","result":"视角相对训练视角偏移 45° 时，4D-VLA 的成功率为 40%，OpenVLA 为 5%。","boundary":"结果支持利用空间信息改善跨视角操作。即使任务简单、物体移动范围较小，陌生视角下多数尝试仍会失败。"}},{"id":"gen-task","title":"换任务","body":["没有新任务的示范，能否从旧任务里找出可借用的动作？"],"study":{"name":"X-ICM / AGNOSTOS","stars":69,"starsAsOf":"2026-12-07","repoUrl":"https://github.com/jiaming-zhou/X-ICM","paperUrl":"https://arxiv.org/html/2505.15660#S5","paperLabel":"论文表 2–3","method":"作者留出 23 个操作任务。测试时给出新任务指令和初始观测，模型从其他任务的示范中挑选动作过程相近的例子。","result":"72B 模型随机选示范时，平均成功率为 25.2%，按动作过程挑选后为 30.1%。在物体和动作都更陌生的难组，成功率为 20.3%。","boundary":"挑选相关示范能帮机器人借用旧技能。遇到陌生物体和动作时，可靠完成新任务仍有明显困难。"}},{"id":"gen-robot","title":"换机械臂","body":["换一副身体以后，哪些知识可以保留，哪些动作必须重学？"],"study":{"name":"X-VLA","stars":765,"starsAsOf":"2026-12-07","repoUrl":"https://github.com/2toinf/X-VLA","paperUrl":"https://arxiv.org/html/2510.10274","paperLabel":"论文真机实验及附录","method":"不同机器人共用策略主干，用一小组可学习向量表示平台差异。","result":"在预训练没见过的 AIRBOT 上，作者收集 200 条该机器人抓布的示范来适配已有策略。","boundary":"这项真机实验研究怎样减少更换机械臂后的重学成本，前提是能获得目标机器人的示范。"}},{"id":"memory-stability-plasticity","k":"核心科学问题","title":"任务内记忆的保持与更新","body":["在一次操作中，新观测不断到来，机器人怎样判断哪些旧线索要保留到下一步用、哪些判断要随新证据修正？"]},{"id":"mem-target","title":"记目标","body":["高亮消失后，怎样认出刚才指定的方块？"]},{"id":"mem-location","title":"记位置","body":["杯子换位后，怎样找到藏着方块的那个杯子？"]},{"id":"mem-progress","title":"记进度","body":["怎样记住已经抓放了几次，知道何时停下？"]},{"id":"mem-demo","title":"记示范","body":["演示结束后，怎样复现刚才看到的动作和路线？"]},{"id":"method-frames","title":"抽帧","questionTitle":"关键证据选择","body":["怎样选到决定动作的证据？"]},{"id":"method-ttt","title":"TTT","questionTitle":"记忆写入与干扰","body":["写入新观测时，怎样避免覆盖后续动作仍需的旧线索？"]}],"edges":[{"id":"root-instruction-complexity","from_id":"root","to_id":"instruction-complexity","relation":"任务属性"},{"id":"complexity-simple","from_id":"instruction-complexity","to_id":"instruction-simple","relation":"分为"},{"id":"complexity-complex","from_id":"instruction-complexity","to_id":"instruction-complex","relation":"分为"},{"id":"E01","from_id":"root","to_id":"external","relation":"并行思路"},{"id":"E02","from_id":"root","to_id":"policy","relation":"示范学习"},{"id":"E03","from_id":"root","to_id":"video","relation":"并行思路"},{"id":"policy-generalization","from_id":"policy","to_id":"generalization","relation":"引出"},{"id":"policy-memory","from_id":"policy","to_id":"memory","relation":"引出"},{"id":"memory-dilemma","from_id":"memory","to_id":"memory-stability-plasticity","relation":"引出"},{"id":"memory-target","from_id":"memory-stability-plasticity","to_id":"mem-target","relation":"分为"},{"id":"memory-location","from_id":"memory-stability-plasticity","to_id":"mem-location","relation":"分为"},{"id":"memory-progress","from_id":"memory-stability-plasticity","to_id":"mem-progress","relation":"分为"},{"id":"memory-demo","from_id":"memory-stability-plasticity","to_id":"mem-demo","relation":"分为"},{"id":"memory-method-frames","from_id":"memory-stability-plasticity","to_id":"method-frames","relation":"研究方法"},{"id":"memory-method-ttt","from_id":"memory-stability-plasticity","to_id":"method-ttt","relation":"研究方法"},{"id":"policy-closed-loop-error","from_id":"policy","to_id":"closed-loop-error","relation":"引出"},{"id":"generalization-home","from_id":"generalization","to_id":"gen-home","relation":"研究"},{"id":"generalization-object","from_id":"generalization","to_id":"gen-object","relation":"研究"},{"id":"generalization-view","from_id":"generalization","to_id":"gen-view","relation":"研究"},{"id":"generalization-task","from_id":"generalization","to_id":"gen-task","relation":"研究"},{"id":"generalization-robot","from_id":"generalization","to_id":"gen-robot","relation":"研究"}]}</script>
+<script type="module">
+const {bendCurve, boundsOf, curveDragInfluence, edgeGeometry, zoomAt} = (() => {
+// Geometry is expressed in world coordinates; view.x/y are screen translations.
+function clamp(v, min, max) {
+  return Math.min(max, Math.max(min, v));
+}
+
+const finite = (value, fallback = 0) => Number.isFinite(value) ? value : fallback;
+
+function boxOf(box = {}) {
+  const x = finite(box.x), y = finite(box.y);
+  const width = finite(box.width), height = finite(box.height);
+  return {
+    x: Math.min(x, x + width), y: Math.min(y, y + height),
+    width: Math.abs(width), height: Math.abs(height),
+  };
+}
+
+function boundsOf(boxes) {
+  if (!boxes.length) return { x: 0, y: 0, width: 0, height: 0 };
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const input of boxes) {
+    const b = boxOf(input);
+    left = Math.min(left, b.x); top = Math.min(top, b.y);
+    right = Math.max(right, b.x + b.width);
+    bottom = Math.max(bottom, b.y + b.height);
+  }
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+function fitView(bounds, width, height, padding = 70) {
+  const b = boxOf(bounds);
+  width = Math.max(0, finite(width)); height = Math.max(0, finite(height));
+  padding = Math.max(0, finite(padding));
+  const sx = b.width ? Math.max(0, width - 2 * padding) / b.width : Infinity;
+  const sy = b.height ? Math.max(0, height - 2 * padding) / b.height : Infinity;
+  const scale = clamp(Math.min(sx, sy), 0.16, 2);
+  // At the minimum scale, extremely large graphs may exceed the viewport.
+  return {
+    x: width / 2 - (b.x + b.width / 2) * scale,
+    y: height / 2 - (b.y + b.height / 2) * scale,
+    scale,
+  };
+}
+
+function zoomAt(view, factor, px, py) {
+  const oldScale = view.scale > 0 && Number.isFinite(view.scale) ? view.scale : 1;
+  const scale = clamp(oldScale * finite(factor, 1), 0.16, 2.5);
+  const x = finite(view.x), y = finite(view.y);
+  return {
+    x: px - (px - x) * scale / oldScale,
+    y: py - (py - y) * scale / oldScale,
+    scale,
+  };
+}
+
+const point = (x, y) => `${x},${y}`;
+const cubic = (x1, y1, x2, y2, x, y) =>
+  ` C ${point(x1, y1)} ${point(x2, y2)} ${point(x, y)}`;
+
+// All graph routes are an absolute move followed by one or more cubic segments.
+function cubicPoints(path) {
+  const values = path.match(/[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi) || [];
+  const points = [];
+  for (let i = 0; i < values.length; i += 2) {
+    points.push({x: Number(values[i]), y: Number(values[i + 1])});
+  }
+  return points;
+}
+
+function bendCurve(path, delta) {
+  if (delta.x === 0 && delta.y === 0) return path;
+  const points = cubicPoints(path);
+  for (let i = 1; i < points.length - 1; i++) {
+    points[i].x += delta.x;
+    points[i].y += delta.y;
+  }
+  let result = `M ${point(points[0].x, points[0].y)}`;
+  for (let i = 1; i < points.length; i += 3) {
+    const [first, second, end] = points.slice(i, i + 3);
+    result += cubic(first.x, first.y, second.x, second.y, end.x, end.y);
+  }
+  return result;
+}
+
+function curveDragInfluence(path, pointer) {
+  const points = cubicPoints(path);
+  const samples = 48;
+  let nearestDistance = Infinity;
+  let influence = 1;
+  for (let i = 0; i < points.length - 1; i += 3) {
+    const [a, b, c, d] = points.slice(i, i + 4);
+    let previous = a;
+    for (let step = 1; step <= samples; step++) {
+      const t = step / samples, u = 1 - t;
+      const w0 = u ** 3, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t ** 3;
+      const x = w0 * a.x + w1 * b.x + w2 * c.x + w3 * d.x;
+      const y = w0 * a.y + w1 * b.y + w2 * c.y + w3 * d.y;
+      const dx = x - previous.x, dy = y - previous.y;
+      const lengthSquared = dx * dx + dy * dy;
+      const progress = lengthSquared ? clamp(((pointer.x - previous.x) * dx
+        + (pointer.y - previous.y) * dy) / lengthSquared, 0, 1) : 0;
+      const distance = (previous.x + progress * dx - pointer.x) ** 2
+        + (previous.y + progress * dy - pointer.y) ** 2;
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        const at = (step - 1 + progress) / samples;
+        // Every control point moves equally except the two outer anchors.
+        const fixedStart = i === 0 ? (1 - at) ** 3 : 0;
+        const fixedEnd = i + 3 === points.length - 1 ? at ** 3 : 0;
+        influence = 1 - fixedStart - fixedEnd;
+      }
+      previous = {x, y};
+    }
+  }
+  return Math.max(0.15, influence);
+}
+
+// A rounded detour stays outside both boxes when they are separated along
+// the chosen axis. No route can avoid both interiors if one contains the other.
+function feedbackPath(a, b, horizontal) {
+  if (horizontal) {
+    const sx = a.x + a.width / 2, tx = b.x + b.width / 2;
+    const sy = a.y, ty = b.y, direction = tx >= sx ? 1 : -1;
+    const lift = Math.max(55, Math.min(150, Math.abs(tx - sx) * 0.18));
+    const y = Math.min(sy, ty) - lift;
+    const r = Math.min(22, Math.abs(tx - sx) / 4, lift / 2);
+    const path = `M ${point(sx, sy)}`
+      + cubic(sx, sy, sx, y + r, sx, y + r)
+      + cubic(sx, y, sx, y, sx + direction * r, y)
+      + cubic(sx + direction * r, y, tx - direction * r, y, tx - direction * r, y)
+      + cubic(tx, y, tx, y, tx, y + r)
+      + cubic(tx, y + r, tx, ty, tx, ty);
+    return { path, x: (sx + tx) / 2, y };
+  }
+  const sx = a.x + a.width, tx = b.x + b.width;
+  const sy = a.y + a.height / 2, ty = b.y + b.height / 2;
+  const direction = ty >= sy ? 1 : -1;
+  const lift = Math.max(55, Math.min(150, Math.abs(ty - sy) * 0.18));
+  const x = Math.max(sx, tx) + lift;
+  const r = Math.min(22, Math.abs(ty - sy) / 4, lift / 2);
+  const path = `M ${point(sx, sy)}`
+    + cubic(sx, sy, x - r, sy, x - r, sy)
+    + cubic(x, sy, x, sy, x, sy + direction * r)
+    + cubic(x, sy + direction * r, x, ty - direction * r, x, ty - direction * r)
+    + cubic(x, ty, x, ty, x - r, ty)
+    + cubic(x - r, ty, tx, ty, tx, ty);
+  return { path, x, y: (sy + ty) / 2 };
+}
+
+function edgeGeometry(a, b, { feedback = false, self = false } = {}) {
+  a = boxOf(a); b = boxOf(b);
+  if (self) {
+    const right = a.x + a.width, top = a.y;
+    const sy = top + Math.min(22, a.height * 0.3);
+    const ex = right - Math.min(25, a.width * 0.25);
+    const outside = right + 42, above = top - 42;
+    return {
+      path: `M ${point(right, sy)}`
+        + cubic(outside, sy, outside, above, outside, above)
+        + cubic(outside, above, ex, above, ex, above)
+        + cubic(ex, above, ex, top, ex, top),
+      x: right + 24, y: above,
+    };
+  }
+  const acx = a.x + a.width / 2, acy = a.y + a.height / 2;
+  const bcx = b.x + b.width / 2, bcy = b.y + b.height / 2;
+  const dx = bcx - acx, dy = bcy - acy;
+  const separatedX = a.x + a.width <= b.x || b.x + b.width <= a.x;
+  const separatedY = a.y + a.height <= b.y || b.y + b.height <= a.y;
+  const horizontal = separatedX && (!separatedY || Math.abs(dx) >= Math.abs(dy))
+    || (!separatedX && !separatedY && Math.abs(dx) >= Math.abs(dy));
+  if (feedback) return feedbackPath(a, b, horizontal);
+
+  let sx, sy, tx, ty, c1x, c1y, c2x, c2y;
+  if (horizontal) {
+    const sign = dx >= 0 ? 1 : -1;
+    sx = sign > 0 ? a.x + a.width : a.x; sy = acy;
+    tx = sign > 0 ? b.x : b.x + b.width; ty = bcy;
+    const distance = Math.max(0, (tx - sx) * sign) / 2;
+    c1x = sx + sign * distance; c1y = sy;
+    c2x = tx - sign * distance; c2y = ty;
+  } else {
+    const sign = dy >= 0 ? 1 : -1;
+    sx = acx; sy = sign > 0 ? a.y + a.height : a.y;
+    tx = bcx; ty = sign > 0 ? b.y : b.y + b.height;
+    const distance = Math.max(0, (ty - sy) * sign) / 2;
+    c1x = sx; c1y = sy + sign * distance;
+    c2x = tx; c2y = ty - sign * distance;
+  }
+  return {
+    path: `M ${point(sx, sy)}` + cubic(c1x, c1y, c2x, c2y, tx, ty),
+    x: (sx + 3 * c1x + 3 * c2x + tx) / 8,
+    y: (sy + 3 * c1y + 3 * c2y + ty) / 8,
+  };
+}
+
+return {bendCurve, boundsOf, curveDragInfluence, edgeGeometry, zoomAt};
+})();
+
+const $ = id => document.getElementById(id);
+const viewport = $('viewport');
+const world = $('world');
+const portrait = matchMedia('(max-width: 720px)');
+const svgNS = 'http://www.w3.org/2000/svg';
+const cards = new Map();
+const curves = new Map();
+const studyDialog = $('study-dialog');
+const links = [];
+const memoryMethods = ['method-frames', 'method-ttt'];
+const base = new Map();
+const history = [];
+const pointers = new Map();
+let offsets = new Map();
+let view = {x: 0, y: 0, scale: 1};
+let drag = null;
+let suppressStudyClick = false;
+let fitted = true;
+let currentMode = '';
+let layoutFrame = 0;
+
+function applyView(next) {
+  view = next;
+  world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+  $('zoom-value').textContent = Math.round(view.scale * 100) + '%';
+}
+
+function fit() {
+  if (!base.size) return;
+  const boxes = Array.from(cards.keys(), box);
+  for (const {path} of links) boxes.push(path.getBBox());
+  const bounds = boundsOf(boxes);
+  const padding = portrait.matches ? 10 : 22;
+  const width = viewport.clientWidth, height = viewport.clientHeight;
+  const scale = Math.min(1, (width - 2 * padding) / bounds.width, (height - 2 * padding) / bounds.height);
+  if (scale <= 0) return;
+  applyView({
+    x: width / 2 - (bounds.x + bounds.width / 2) * scale,
+    y: height / 2 - (bounds.y + bounds.height / 2) * scale,
+    scale
+  });
+  fitted = true;
+}
+
+function zoom(factor, x = viewport.clientWidth / 2, y = viewport.clientHeight / 2) {
+  fitted = false;
+  applyView(zoomAt(view, factor, x, y));
+}
+
+function offset(id) {
+  return offsets.get(id) || {x: 0, y: 0};
+}
+
+function box(id) {
+  const card = cards.get(id), origin = base.get(id), delta = offset(id);
+  return {x: origin.x + delta.x, y: origin.y + delta.y, width: card.offsetWidth, height: card.offsetHeight};
+}
+
+function placeCard(id) {
+  const {x, y} = box(id);
+  cards.get(id).style.transform = `translate(${x}px, ${y}px)`;
+}
+
+// A separate attachment point makes incoming and outgoing curves individually selectable.
+function portFraction(edges, id, endpoint) {
+  const index = edges.findIndex(edge => edge[endpoint] === id);
+  return edges.length > 1 ? 0.23 + 0.54 * index / (edges.length - 1) : 0.5;
+}
+
+function updateLinks() {
+  const edges = links.map(link => link.edge);
+  const memoryBranches = edges.filter(edge => edge.from_id === 'memory-stability-plasticity');
+  const topics = memoryBranches.filter(edge => !memoryMethods.includes(edge.to_id));
+  const methods = memoryBranches.filter(edge => memoryMethods.includes(edge.to_id));
+  for (const {edge, path, hit, label} of links) {
+    const a = box(edge.from_id), b = box(edge.to_id);
+    const methodEdge = methods.includes(edge);
+    const siblings = methodEdge ? methods : topics.includes(edge) ? topics : edges.filter(e => e.from_id === edge.from_id);
+    const sourcePort = portFraction(siblings, edge.to_id, 'to_id');
+    const targetPort = portFraction(edges.filter(e => e.to_id === edge.to_id), edge.from_id, 'from_id');
+    let geometry = edgeGeometry(a, b, {self: edge.from_id === edge.to_id});
+    if (!portrait.matches && methodEdge && b.y >= a.y + a.height) {
+      const sx = a.x + sourcePort * a.width, sy = a.y + a.height;
+      const tx = b.x + b.width / 2, ty = b.y, middle = (sy + ty) / 2;
+      geometry = {path: `M ${sx} ${sy} C ${sx} ${middle} ${tx} ${middle} ${tx} ${ty}`, x: (sx + tx) / 2, y: middle};
+    } else if (!portrait.matches && a.x + a.width < b.x) {
+      const sx = a.x + a.width, tx = b.x, middle = (sx + tx) / 2;
+      const sy = a.y + sourcePort * a.height, ty = b.y + targetPort * b.height;
+      geometry = {path: `M ${sx} ${sy} C ${middle} ${sy} ${middle} ${ty} ${tx} ${ty}`, x: middle, y: (sy + ty) / 2};
+    }
+    if (portrait.matches && b.y >= a.y + a.height) {
+      if (edge.from_id === 'generalization') {
+        // The five curves travel through different points in the gap between study cards.
+        const center = a.x + a.width / 2;
+        const sx = center + 30 * (sourcePort - 0.5), sy = a.y + a.height;
+        const tx = Math.max(b.x, Math.min(center, b.x + b.width));
+        const ty = tx === center ? b.y : b.y + b.height / 2;
+        const midY = (sy + ty) / 2, controlY = tx === center ? midY : ty;
+        geometry.path = `M ${sx} ${sy} C ${sx} ${midY} ${sx} ${controlY} ${tx} ${ty}`;
+      } else if (methodEdge) {
+        // The two method curves leave the bottom and enter the cards through the center aisle.
+        const sx = a.x + a.width / 2 + 30 * (0.5 - sourcePort), sy = a.y + a.height;
+        const tx = b.x, ty = b.y + b.height / 2;
+        geometry.path = `M ${sx} ${sy} C ${sx} ${(sy + ty) / 2} ${sx} ${ty} ${tx} ${ty}`;
+      } else if (topics.includes(edge)) {
+        // The longest curve leaves the top port so the four left arcs nest.
+        const sy = a.y + a.height * (1 - sourcePort), ty = b.y + b.height / 2;
+        const outside = Math.min(a.x, b.x) - (18 + (ty - sy) * 0.085);
+        geometry.path = `M ${a.x} ${sy} C ${outside} ${sy} ${outside} ${ty} ${b.x} ${ty}`;
+      } else if (edge.to_id === 'memory-stability-plasticity') {
+        const sx = a.x + a.width / 2, sy = a.y + a.height;
+        const tx = b.x + b.width / 4, ty = b.y, middle = (sy + ty) / 2;
+        geometry.path = `M ${sx} ${sy} C ${sx} ${middle} ${tx} ${middle} ${tx} ${ty}`;
+      } else if (topics.length && edge.from_id === 'policy' && edge.to_id === 'generalization') {
+        const sy = a.y + a.height / 2, ty = b.y + b.height / 2;
+        const outside = Math.max(a.x + a.width, b.x + b.width) + 42;
+        geometry.path = `M ${a.x + a.width} ${sy} C ${outside} ${sy} ${outside} ${ty} ${b.x + b.width} ${ty}`;
+      } else if (edge.from_id === 'root' && edge.to_id === 'policy') {
+        const left = box('external'), right = box('video');
+        const sx = a.x + a.width * 0.83, sy = a.y + a.height;
+        const tx = b.x + b.width / 2, ty = b.y;
+        const gapX = (left.x + left.width + right.x) / 2;
+        const gapY = Math.min(left.y, right.y), midY = (sy + gapY) / 2;
+        geometry.path = `M ${sx} ${sy} C ${sx} ${midY} ${gapX} ${midY} ${gapX} ${gapY} C ${gapX} ${gapY + (ty - gapY) / 2} ${tx} ${ty - 4} ${tx} ${ty}`;
+      }
+    }
+    const bend = offsets.get(hit.dataset.curve);
+    const d = bend ? bendCurve(geometry.path, bend) : geometry.path;
+    path.setAttribute('d', d);
+    hit.setAttribute('d', d);
+    if (label) {
+      if (bend) {
+        const middle = path.getPointAtLength(path.getTotalLength() / 2);
+        geometry.x = middle.x;
+        geometry.y = middle.y;
+      }
+      const attribute = edge.to_id === 'instruction-complexity';
+      label.style.display = portrait.matches && !attribute ? 'none' : '';
+      const dx = attribute ? (portrait.matches ? 0 : 28) : edge.to_id === 'policy' ? 0 : -5;
+      label.setAttribute('x', geometry.x + dx);
+      label.setAttribute('y', geometry.y - 8);
+    }
+  }
+}
+
+function storageKey() { return 'robot-arm-atlas:offline:scope-v1:' + currentMode; }
+
+function readOffsets() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(storageKey()) || '{}');
+    return new Map(Object.entries(stored).filter(([id, p]) =>
+      (cards.has(id) || curves.has(id)) && Number.isFinite(p?.x) && Number.isFinite(p?.y)));
+  } catch { return new Map(); }
+}
+
+function persist() {
+  try {
+    if (offsets.size) localStorage.setItem(storageKey(), JSON.stringify(Object.fromEntries(offsets)));
+    else localStorage.removeItem(storageKey());
+  } catch { /* Private or read-only file contexts can still use the current layout. */ }
+  $('undo-move').disabled = history.length === 0;
+}
+
+function move(id, delta) {
+  if (delta.x === 0 && delta.y === 0) offsets.delete(id);
+  else offsets.set(id, delta);
+  if (cards.has(id)) placeCard(id);
+  updateLinks();
+}
+
+function finishMove() {
+  if (drag) {
+    const {id, before} = drag;
+    drag.element.classList.remove('dragging');
+    const after = offset(id);
+    if (after.x !== before.x || after.y !== before.y) {
+      history.push({id, before});
+      persist();
+    }
+  }
+  drag = null;
+}
+
+function resetLayout() {
+  finishMove();
+  if (offsets.size) history.push({layout: new Map(offsets)});
+  offsets.clear();
+  persist();
+  for (const id of cards.keys()) placeCard(id);
+  updateLinks();
+  fit();
+}
+
+function undoMove() {
+  finishMove();
+  const last = history.pop();
+  if (!last) return;
+  if (last.layout) {
+    offsets = last.layout;
+    for (const id of cards.keys()) placeCard(id);
+    updateLinks();
+    if (fitted) fit();
+  } else {
+    move(last.id, last.before);
+  }
+  persist();
+}
+
+function hasInstructionBranch() {
+  return ['instruction-complexity', 'instruction-simple', 'instruction-complex'].every(id => cards.has(id));
+}
+
+function collectLevels() {
+  // Rank by actual edges. A child may occur before its parent in the input.
+  const levels = new Map([...cards.keys()].map(id => [id, 0]));
+  for (let pass = 0; pass < cards.size - 1; pass++) {
+    let changed = false;
+    for (const {edge} of links) {
+      const level = levels.get(edge.from_id) + 1;
+      if (level > levels.get(edge.to_id)) {
+        levels.set(edge.to_id, level);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  const groups = new Map();
+  for (const id of cards.keys()) {
+    // The task attribute is placed beside the goal, independently of the research columns.
+    if (id.startsWith('instruction-') && hasInstructionBranch()) continue;
+    const depth = levels.get(id);
+    if (!groups.has(depth)) groups.set(depth, []);
+    groups.get(depth).push(id);
+  }
+  return [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([, ids]) => ids);
+}
+
+function desktopLayout(levels) {
+  const gapY = 14, gapX = 62;
+  const height = ids => ids.reduce((sum, id) => sum + cards.get(id).offsetHeight, 0) + (ids.length - 1) * gapY;
+  const columns = levels.map(ids => ids.filter(id => !memoryMethods.includes(id))).filter(ids => ids.length);
+  const totalHeight = Math.max(...columns.map(height));
+  let startX = 0;
+  for (const ids of columns) {
+    const maxWidth = Math.max(...ids.map(id => cards.get(id).offsetWidth));
+    let y = (totalHeight - height(ids)) / 2;
+    if (ids.every(id => id.startsWith('mem-'))) {
+      const parentId = 'memory-stability-plasticity';
+      const parentCenter = base.get(parentId).y + cards.get(parentId).offsetHeight / 2;
+      y = Math.max(0, Math.min(totalHeight - height(ids), parentCenter - height(ids) / 2));
+    }
+    for (const id of ids) {
+      const card = cards.get(id);
+      base.set(id, {x: startX + (maxWidth - card.offsetWidth) / 2, y});
+      y += card.offsetHeight + gapY;
+    }
+    startX += maxWidth + gapX;
+  }
+  const methods = memoryMethods.filter(id => cards.has(id));
+  if (methods.length) {
+    const parent = box('memory-stability-plasticity');
+    const gap = 28, y = totalHeight + 42;
+    const groupWidth = methods.reduce((w, id) => w + cards.get(id).offsetWidth, 0) + gap * (methods.length - 1);
+    let x = base.get('memory-stability-plasticity').x + (parent.width - groupWidth) / 2;
+    for (const id of methods) {
+      base.set(id, {x, y});
+      x += cards.get(id).offsetWidth + gap;
+    }
+  }
+  if (!hasInstructionBranch()) return;
+  const root = base.get('root'), branch = base.get('policy');
+  const simple = cards.get('instruction-simple'), complex = cards.get('instruction-complex');
+  const bottom = base.get('external').y - 24;
+  const top = bottom - complex.offsetHeight - gapY - simple.offsetHeight;
+  base.set('instruction-simple', {x: branch.x, y: top});
+  base.set('instruction-complex', {x: branch.x, y: bottom - complex.offsetHeight});
+  const attribute = cards.get('instruction-complexity');
+  base.set('instruction-complexity', {
+    x: root.x + (cards.get('root').offsetWidth - attribute.offsetWidth) / 2,
+    y: (top + bottom - attribute.offsetHeight) / 2
+  });
+}
+
+function mobileLayout(levels, width) {
+  let y = 0;
+  const memoryChildren = links.filter(({edge}) => edge.from_id === 'memory').map(({edge}) => edge.to_id);
+  const memoryBranches = links.filter(({edge}) => edge.from_id === 'memory-stability-plasticity').map(({edge}) => edge.to_id);
+  const memoryTopics = memoryBranches.filter(id => !memoryMethods.includes(id));
+  const methods = memoryBranches.filter(id => memoryMethods.includes(id));
+  const compact = viewport.clientHeight < 520;
+  const branchGap = compact ? 14 : 23;
+  const siblingGap = compact ? 6 : 10;
+  function placeRow(ids, alignLeft = false, alignBottom = false) {
+    let height = 0;
+    ids.forEach((id, i) => {
+      const card = cards.get(id);
+      const x = ids.length === 1 && !alignLeft ? (width - card.offsetWidth) / 2 : i === 0 ? 0 : width - card.offsetWidth;
+      base.set(id, {x, y});
+      height = Math.max(height, card.offsetHeight);
+    });
+    if (alignBottom) {
+      for (const id of ids) base.get(id).y += height - cards.get(id).offsetHeight;
+    }
+    y += height + siblingGap;
+  }
+  function placeMemoryColumns() {
+    const itemsHeight = ids => ids.reduce((sum, id) => sum + cards.get(id).offsetHeight, 0) + Math.max(0, ids.length - 1) * siblingGap;
+    const height = Math.max(itemsHeight(memoryTopics), itemsHeight(methods));
+    for (const column of [memoryTopics, methods]) {
+      let top = y + (height - itemsHeight(column)) / 2;
+      for (const id of column) {
+        const card = cards.get(id);
+        base.set(id, {x: column === memoryTopics ? 0 : width - card.offsetWidth, y: top});
+        top += card.offsetHeight + siblingGap;
+      }
+    }
+    y += height + siblingGap;
+  }
+  for (const level of levels) {
+    const ids = level.filter(id => !memoryChildren.includes(id) && !memoryTopics.includes(id) && !methods.includes(id));
+    if (!ids.length) continue;
+    if (ids.includes('root') && hasInstructionBranch()) {
+      placeRow(['instruction-simple', 'instruction-complex'], false, true);
+      y += branchGap;
+      placeRow(['root', 'instruction-complexity']);
+    } else if (ids.includes('external') && ids.includes('video')) {
+      placeRow(['external', 'video']);
+      for (const id of ids.filter(id => id !== 'external' && id !== 'video')) placeRow([id]);
+    } else if (ids.includes('memory') && ids.includes('closed-loop-error')) {
+      placeRow(['memory', 'closed-loop-error']);
+      for (const child of memoryChildren) {
+        placeRow([child], true);
+        if (child === 'memory-stability-plasticity') {
+          placeMemoryColumns();
+        }
+      }
+      for (const id of ids.filter(id => id !== 'memory' && id !== 'closed-loop-error')) placeRow([id]);
+    } else {
+      for (let i = 0; i < ids.length; i += 2) placeRow(ids.slice(i, i + 2));
+    }
+    y += branchGap - siblingGap;
+  }
+}
+
+function layout() {
+  layoutFrame = 0;
+  const mode = portrait.matches ? 'portrait' : 'wide';
+  if (currentMode !== mode) {
+    finishMove();
+    currentMode = mode;
+    offsets = readOffsets();
+    history.length = 0;
+    $('undo-move').disabled = true;
+    fitted = true;
+  }
+  // Give paired cards room to wrap before fitting the whole tree to a phone.
+  const width = Math.min(620, Math.max(455, viewport.clientWidth * 1.4));
+  for (const [id, card] of cards) {
+    const secondary = id === 'external' || id === 'video';
+    const detail = id.startsWith('gen-') || id === 'memory-stability-plasticity';
+    const rootOrAttribute = id === 'root' || id === 'instruction-complexity';
+    const example = id === 'instruction-simple' || id === 'instruction-complex';
+    const memoryTopic = id.startsWith('mem-');
+    const desktopWidth = rootOrAttribute ? 192 : secondary ? 204 : id === 'policy' || example || memoryTopic ? 244 : detail ? 332 : 298;
+    const paired = secondary || id.startsWith('gen-') || example || memoryTopic || memoryMethods.includes(id) || id === 'memory' || id === 'closed-loop-error';
+    const pairGap = memoryTopic || memoryMethods.includes(id) ? 82 : 30;
+    const mobileWidth = rootOrAttribute && hasInstructionBranch() ? (width - 74) / 2 : paired ? (width - pairGap) / 2 : width;
+    card.style.width = (portrait.matches ? mobileWidth : desktopWidth) + 'px';
+  }
+  const levels = collectLevels();
+  if (portrait.matches) mobileLayout(levels, width);
+  else desktopLayout(levels);
+  for (const id of cards.keys()) placeCard(id);
+  updateLinks();
+  if (fitted) fit();
+}
+
+function requestLayout() {
+  if (!layoutFrame) layoutFrame = requestAnimationFrame(layout);
+}
+
+function textElement(tag, className, text) {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.textContent = text;
+  return el;
+}
+
+function showStudy(node) {
+  if (studyDialog.open) return;
+  const study = node.study;
+  $('study-title').textContent = node.title;
+  $('study-name').textContent = study.name;
+  $('study-question').textContent = node.body.join(' ');
+  for (const field of ['method', 'result', 'boundary']) {
+    $('study-' + field).textContent = study[field];
+  }
+  const paper = $('study-paper'), repo = $('study-repo');
+  paper.textContent = study.paperLabel;
+  paper.href = study.paperUrl;
+  repo.textContent = 'GitHub 仓库 · ' + study.stars.toLocaleString('zh-CN') + ' ★';
+  repo.href = study.repoUrl;
+  $('study-stars-date').textContent = 'GitHub 星数记录于 ' + study.starsAsOf;
+  studyDialog.showModal();
+  studyDialog.scrollTop = 0;
+}
+
+function renderNode(node) {
+  const card = document.createElement('article');
+  card.className = 'graph-node';
+  card.classList.toggle('overview-node', !node.body.length && !node.study);
+  card.id = 'node-' + node.id;
+  card.dataset.node = node.id;
+  if (!node.study) card.tabIndex = 0;
+  if (node.k) card.append(textElement('p', 'node-k', node.k));
+  const title = textElement('h2', 'node-title', node.title);
+  title.id = 'title-' + node.id;
+  card.setAttribute('aria-labelledby', title.id);
+  card.append(title);
+  if (node.questionTitle) card.append(textElement('h3', 'question-title', node.questionTitle));
+  for (const paragraph of node.body) card.append(textElement('p', 'node-body', paragraph));
+  if (node.study) {
+    card.classList.add('study-node');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'study-trigger';
+    button.setAttribute('aria-label', node.title + '，查看 ' + node.study.name + ' 的实验');
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-controls', 'study-dialog');
+    button.append(textElement('span', 'study-citation', node.study.name + ' · ' + node.study.stars.toLocaleString('zh-CN') + ' ★'));
+    button.append(textElement('span', 'study-open', '查看实验 ›'));
+    button.addEventListener('click', event => {
+      if (event.detail === 0 || !suppressStudyClick) showStudy(node);
+    });
+    card.append(button);
+  }
+  world.append(card);
+  cards.set(node.id, card);
+}
+
+async function loadGraph() {
+  const embedded = $('atlas-data');
+  if (embedded) return JSON.parse(embedded.textContent);
+  const response = await fetch('./data.json');
+  if (!response.ok) throw new Error('图谱数据读取失败');
+  return (await response.json()).focus_graph;
+}
+
+async function init() {
+  const graph = await loadGraph();
+  for (const node of graph.nodes) renderNode(node);
+  for (const edge of graph.edges) {
+    const source = cards.get(edge.from_id), target = cards.get(edge.to_id);
+    const path = document.createElementNS(svgNS, 'path');
+    const curveId = 'curve:' + edge.id;
+    path.dataset.curve = curveId;
+    path.dataset.edge = edge.id;
+    path.dataset.from = edge.from_id;
+    path.dataset.to = edge.to_id;
+    path.setAttribute('marker-end', 'url(#arrow)');
+    const title = document.createElementNS(svgNS, 'title');
+    title.textContent = [source.querySelector('h2').textContent, edge.relation, target.querySelector('h2').textContent].join(' ');
+    path.setAttribute('aria-label', title.textContent);
+    path.append(title);
+    $('links').append(path);
+    const hit = document.createElementNS(svgNS, 'path');
+    hit.classList.add('edge-hit');
+    hit.dataset.edge = edge.id;
+    hit.dataset.curve = curveId;
+    hit.setAttribute('tabindex', '0');
+    hit.setAttribute('aria-label', title.textContent + '，可拖动调整弧度');
+    hit.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown');
+    $('edge-hits').append(hit);
+    curves.set(curveId, hit);
+    let label;
+    if (edge.relation && edge.from_id === 'root') {
+      label = document.createElementNS(svgNS, 'text');
+      label.setAttribute('text-anchor', 'middle');
+      label.textContent = edge.relation;
+      $('links').append(label);
+    }
+    links.push({edge, path, hit, label});
+    if (edge.from_id === 'policy') target.classList.add('question-node');
+  }
+  layout();
+  $('status').hidden = true;
+  const observer = new ResizeObserver(requestLayout);
+  observer.observe(viewport);
+  for (const card of cards.values()) observer.observe(card);
+}
+
+$('fit-view').addEventListener('click', fit);
+$('home-link').addEventListener('click', fit);
+$('undo-move').addEventListener('click', undoMove);
+$('reset-layout').addEventListener('click', resetLayout);
+$('zoom-in').addEventListener('click', () => zoom(1.2));
+$('zoom-out').addEventListener('click', () => zoom(1 / 1.2));
+$('close-study').addEventListener('click', () => studyDialog.close());
+studyDialog.addEventListener('click', event => {
+  if (event.target === studyDialog) studyDialog.close();
+});
+
+function point(event) {
+  const bounds = viewport.getBoundingClientRect();
+  return {x: event.clientX - bounds.left, y: event.clientY - bounds.top};
+}
+
+viewport.addEventListener('wheel', event => {
+  event.preventDefault();
+  const cursor = point(event);
+  const factor = Math.exp(-Math.max(-200, Math.min(200, event.deltaY)) * 0.002);
+  zoom(factor, cursor.x, cursor.y);
+}, {passive: false});
+
+viewport.addEventListener('pointerdown', event => {
+  if (event.button !== 0 || pointers.size >= 2) return;
+  const start = point(event);
+  const card = event.target.closest('[data-node]');
+  const curveId = event.target.closest('[data-curve]')?.dataset.curve;
+  const studyButton = card?.querySelector('.study-trigger');
+  // Keep a study tap on its button until the browser dispatches its native click.
+  (studyButton || viewport).setPointerCapture(event.pointerId);
+  suppressStudyClick = pointers.size > 0;
+  pointers.set(event.pointerId, start);
+  if (pointers.size === 1 && (card || curveId)) {
+    const id = card ? card.dataset.node : curveId;
+    const element = card || curves.get(curveId);
+    const influence = card ? 1 : curveDragInfluence(element.getAttribute('d'), {
+      x: (start.x - view.x) / view.scale, y: (start.y - view.y) / view.scale
+    });
+    drag = {id, element, influence, before: offset(id), start, moved: false};
+    (studyButton || element).focus({preventScroll: true});
+  } else {
+    finishMove();
+    viewport.classList.add('panning');
+  }
+});
+
+viewport.addEventListener('pointermove', event => {
+  const previous = pointers.get(event.pointerId);
+  if (!previous) return;
+  const next = point(event);
+  pointers.delete(event.pointerId);
+  const other = pointers.values().next().value;
+  pointers.set(event.pointerId, next);
+  if (drag) {
+    const dx = next.x - drag.start.x, dy = next.y - drag.start.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+    drag.moved = true;
+    suppressStudyClick = true;
+    fitted = false;
+    drag.element.classList.add('dragging');
+    const scale = view.scale * drag.influence;
+    move(drag.id, {x: drag.before.x + dx / scale, y: drag.before.y + dy / scale});
+  } else if (other) {
+    const previousDistance = Math.hypot(previous.x - other.x, previous.y - other.y);
+    if (previousDistance < 1) return;
+    const distance = Math.hypot(next.x - other.x, next.y - other.y);
+    const scaled = zoomAt(view, distance / previousDistance, (other.x + previous.x) / 2, (other.y + previous.y) / 2);
+    fitted = false;
+    applyView({...scaled, x: scaled.x + (next.x - previous.x) / 2, y: scaled.y + (next.y - previous.y) / 2});
+  } else {
+    fitted = false;
+    applyView({...view, x: view.x + next.x - previous.x, y: view.y + next.y - previous.y});
+  }
+});
+
+function endPointer(event) {
+  if (!pointers.delete(event.pointerId)) return;
+  finishMove();
+  viewport.classList.toggle('panning', pointers.size > 0);
+}
+viewport.addEventListener('pointerup', endPointer);
+viewport.addEventListener('pointercancel', endPointer);
+viewport.addEventListener('lostpointercapture', endPointer);
+
+viewport.addEventListener('keydown', event => {
+  if (event.ctrlKey || event.metaKey) return;
+  const step = {ArrowLeft: [-25, 0], ArrowRight: [25, 0], ArrowUp: [0, -25], ArrowDown: [0, 25]}[event.key];
+  const id = event.target.closest('[data-node]')?.dataset.node || event.target.closest('[data-curve]')?.dataset.curve;
+  if (step && event.altKey && id) {
+    const before = offset(id);
+    history.push({id, before});
+    move(id, {x: before.x + step[0], y: before.y + step[1]});
+    fitted = false;
+    persist();
+  } else if (step && !event.altKey) {
+    fitted = false;
+    applyView({...view, x: view.x - step[0], y: view.y - step[1]});
+  } else if (event.key === '+' || event.key === '=') zoom(1.2);
+  else if (event.key === '-') zoom(1 / 1.2);
+  else if (event.key === 'Home' || event.key === '0') fit();
+  else return;
+  event.preventDefault();
+});
+
+init().catch(() => { $('status').textContent = '无法读取图谱数据，请检查离线文件。'; });
+
+</script>
+</body>
+</html>
