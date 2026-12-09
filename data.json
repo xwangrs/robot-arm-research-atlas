@@ -200,7 +200,7 @@
       },
       {
         "id": "method-frames",
-        "title": "抽帧",
+        "title": "特征承载记忆",
         "questionTitle": "关键证据选择",
         "body": [
           "怎样选到决定动作的证据？"
@@ -208,7 +208,7 @@
       },
       {
         "id": "method-ttt",
-        "title": "TTT",
+        "title": "动态参数承载记忆",
         "questionTitle": "记忆写入与干扰",
         "body": [
           "写入新观测时，怎样避免覆盖后续动作仍需的旧线索？"
