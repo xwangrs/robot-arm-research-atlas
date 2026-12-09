@@ -10,6 +10,7 @@ const curves = new Map();
 const studyDialog = $('study-dialog');
 const links = [];
 const memoryMethods = ['method-frames', 'method-ttt'];
+const efficiencyQuestions = ['inference-efficiency', 'sample-efficiency'];
 const base = new Map();
 const history = [];
 const pointers = new Map();
@@ -113,6 +114,17 @@ function updateLinks() {
         const sx = a.x + a.width / 2, sy = a.y + a.height;
         const tx = b.x + b.width / 4, ty = b.y, middle = (sy + ty) / 2;
         geometry.path = `M ${sx} ${sy} C ${sx} ${middle} ${tx} ${middle} ${tx} ${ty}`;
+      } else if (edge.from_id === 'policy' && efficiencyQuestions.includes(edge.to_id)) {
+        const tx = b.x + b.width / 2, ty = b.y;
+        const sx = Math.max(a.x, Math.min(tx, a.x + a.width)), sy = a.y + a.height;
+        const midY = (sy + ty) / 2;
+        geometry.path = `M ${sx} ${sy} C ${sx} ${midY} ${tx} ${midY} ${tx} ${ty}`;
+      } else if (edge.from_id === 'policy' && (edge.to_id === 'memory' || edge.to_id === 'closed-loop-error')) {
+        // Reach the second row through the gap between the two efficiency questions.
+        const left = edge.to_id === 'memory';
+        const sx = a.x + a.width / 2 + (left ? -15 : 15), sy = a.y + a.height;
+        const tx = left ? b.x + b.width : b.x, ty = b.y + b.height / 2;
+        geometry.path = `M ${sx} ${sy} C ${sx} ${(sy + ty) / 2} ${sx} ${ty} ${tx} ${ty}`;
       } else if (topics.length && edge.from_id === 'policy' && edge.to_id === 'generalization') {
         const sy = a.y + a.height / 2, ty = b.y + b.height / 2;
         const outside = Math.max(a.x + a.width, b.x + b.width) + 42;
@@ -329,6 +341,8 @@ function mobileLayout(levels, width) {
       placeRow(['external', 'video']);
       for (const id of ids.filter(id => id !== 'external' && id !== 'video')) placeRow([id]);
     } else if (ids.includes('memory') && ids.includes('closed-loop-error')) {
+      const questions = efficiencyQuestions.filter(id => ids.includes(id));
+      if (questions.length) placeRow(questions);
       placeRow(['memory', 'closed-loop-error']);
       for (const child of memoryChildren) {
         placeRow([child], true);
@@ -336,7 +350,7 @@ function mobileLayout(levels, width) {
           placeMemoryColumns();
         }
       }
-      for (const id of ids.filter(id => id !== 'memory' && id !== 'closed-loop-error')) placeRow([id]);
+      for (const id of ids.filter(id => id !== 'memory' && id !== 'closed-loop-error' && !questions.includes(id))) placeRow([id]);
     } else {
       for (let i = 0; i < ids.length; i += 2) placeRow(ids.slice(i, i + 2));
     }
@@ -364,8 +378,9 @@ function layout() {
     const example = id === 'instruction-simple' || id === 'instruction-complex';
     const memoryTopic = id.startsWith('mem-');
     const desktopWidth = rootOrAttribute ? 192 : secondary ? 204 : id === 'policy' || example || memoryTopic ? 244 : detail ? 332 : 298;
-    const paired = secondary || id.startsWith('gen-') || example || memoryTopic || memoryMethods.includes(id) || id === 'memory' || id === 'closed-loop-error';
-    const pairGap = memoryTopic || memoryMethods.includes(id) ? 82 : 30;
+    const wideGap = memoryTopic || memoryMethods.includes(id) || efficiencyQuestions.includes(id);
+    const paired = secondary || id.startsWith('gen-') || example || wideGap || id === 'memory' || id === 'closed-loop-error';
+    const pairGap = wideGap ? 82 : 30;
     const mobileWidth = rootOrAttribute && hasInstructionBranch() ? (width - 74) / 2 : paired ? (width - pairGap) / 2 : width;
     card.style.width = (portrait.matches ? mobileWidth : desktopWidth) + 'px';
   }

@@ -57,6 +57,18 @@
         ]
       },
       {
+        "id": "inference-efficiency",
+        "k": "推理效率",
+        "title": "如何提升效率？",
+        "body": ["在保持任务成功率的前提下，怎样用更少的计算、更短的时间生成下一步动作？"]
+      },
+      {
+        "id": "sample-efficiency",
+        "k": "样本效率",
+        "title": "样本量少怎么办？",
+        "body": ["教机械臂一个新任务，怎样用更少的示范达到同样的任务成功率？"]
+      },
+      {
         "id": "memory",
         "k": "历史信息的利用",
         "title": "记忆",
@@ -256,6 +268,18 @@
         "id": "policy-generalization",
         "from_id": "policy",
         "to_id": "generalization",
+        "relation": "引出"
+      },
+      {
+        "id": "policy-inference-efficiency",
+        "from_id": "policy",
+        "to_id": "inference-efficiency",
+        "relation": "引出"
+      },
+      {
+        "id": "policy-sample-efficiency",
+        "from_id": "policy",
+        "to_id": "sample-efficiency",
         "relation": "引出"
       },
       {
